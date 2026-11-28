@@ -47,7 +47,7 @@ for t in curl sha256sum patchelf; do
   command -v "$t" >/dev/null || { echo "missing tool: $t (Ubuntu/Debian: apt install $t; or: pip install patchelf)" >&2; exit 1; }
 done
 
-# sha256  url   (oxen = deb.oxen.io noble; ubuntu = archive.ubuntu.com noble release pocket, frozen)
+# sha256  url   (oxen = deb.oxen.io noble; ubuntu = snapshot.ubuntu.com 20261127T000000Z, newest noble/-updates/-security build of each lib, so the bundled libunbound, gnutls, libsodium, libevent, libtasn1, p11-kit, libidn2 and nettle carry the Ubuntu security fixes)
 PINS=$(cat <<'PINS'
 1ac17678679e030559e4382b2343f38fcaf7eceb98e6c6921c96cacd7c2bdb73 https://deb.oxen.io/pool/main/s/session-router/session-router-bin_1.1.1-2~ubuntu2404_amd64.deb
 2f253c869c716a78e16505a57efa512a8074c535f820628834549f7bae3ece80 https://deb.oxen.io/pool/main/s/session-router/libsessionrouter1.1_1.1.1-2~ubuntu2404_amd64.deb
@@ -59,23 +59,23 @@ dc1b918e1dc04d6255396fbac545aa2bcde57406ecb726216db60bf180dcfa33 https://deb.oxe
 ef4efe92ad9b0e7b19230a3e3298b6f8a7a867ab58384d5cfcf7463995986119 https://deb.oxen.io/pool/main/o/oxen-libquic/liboxen-quic-utils1.14_1.14.1-1~ubuntu2404_amd64.deb
 ea2886203371f75b1992b0926e11463007f9fb8176ef1a235fa16216a78a6f53 https://deb.oxen.io/pool/main/o/oxen-libquic/liboxen-quic1.14_1.14.1-1~ubuntu2404_amd64.deb
 187f7b8efd28d43da9d16dcc4af0896b6fb63d01bd94189c0cc86ddd32af7259 https://deb.oxen.io/pool/main/o/oxenmq/liboxenmq1.3.2_1.3.2-6~ubuntu2404_amd64.deb
-f95eddfc9e9028567a21b8162a1cb8aae96b2fb168f149c0a5b01d72bfd42471 http://archive.ubuntu.com/ubuntu/pool/main/libe/libevent/libevent-2.1-7t64_2.1.12-stable-9ubuntu2_amd64.deb
-3da51e864e4067779a2ba3a87daf5e4d8030c0aaa6291a1ce12483d4f73bf752 http://archive.ubuntu.com/ubuntu/pool/main/libe/libevent/libevent-core-2.1-7t64_2.1.12-stable-9ubuntu2_amd64.deb
-f9bf6e3681179df772eea7d04b98b597560c428c39b7fca05bfaf64691c327b1 http://archive.ubuntu.com/ubuntu/pool/main/libe/libevent/libevent-pthreads-2.1-7t64_2.1.12-stable-9ubuntu2_amd64.deb
-637e6a7744de08cd331a41f4efd0d24e6ea9064843dea9d1c6ca87bdb5f038a2 http://archive.ubuntu.com/ubuntu/pool/main/libf/libffi/libffi8_3.4.6-1build1_amd64.deb
-0a9dd337aea7ae59aba44994a92dd2780365b534a714518477c4e906f0efd297 http://archive.ubuntu.com/ubuntu/pool/universe/f/fmtlib/libfmt9_9.1.0+ds1-2_amd64.deb
-649a5ee5f74f0aa1e1b9c4f169eabbae56a79aa5aac51ef733eb9e18700bd8fc http://archive.ubuntu.com/ubuntu/pool/main/g/gmp/libgmp10_6.3.0+dfsg-2ubuntu6_amd64.deb
-fdaa2c2fd34d7ac4ebd7d62e5b5d94c3cf9322b1fa1760d70b8e86425e9f6c36 http://archive.ubuntu.com/ubuntu/pool/main/g/gnutls28/libgnutls30t64_3.8.3-1.1ubuntu3_amd64.deb
-594a82d7b70ecff393753ee0ab6611b0b18226c4f922d27ccb3f66caeae3d5d1 http://archive.ubuntu.com/ubuntu/pool/main/n/nettle/libhogweed6t64_3.9.1-2.2build1_amd64.deb
-f1be32391a2fabf06c27618a2000ae8f9a26c30fad1b482a007049ae8156d19c http://archive.ubuntu.com/ubuntu/pool/main/libi/libidn2/libidn2-0_2.3.7-2build1_amd64.deb
-0cccf7701765b5a633b964ed551c2bd1c074cad17daea8fa20a4e9cad0adb5a8 http://archive.ubuntu.com/ubuntu/pool/universe/j/jemalloc/libjemalloc2_5.3.0-2build1_amd64.deb
-4cac2064e2984c4bc5a31659d4f00c7efe0c4b691559d536dd726c05d3632a57 http://archive.ubuntu.com/ubuntu/pool/main/n/nettle/libnettle8t64_3.9.1-2.2build1_amd64.deb
-2496ec055ee1660b8733e267fa0aa27068869548bc7a898773607024f2df50c3 http://archive.ubuntu.com/ubuntu/pool/main/p/p11-kit/libp11-kit0_0.25.3-4ubuntu2_amd64.deb
-0bd5072c20e1de04155d7a68c61aa04edccda4f4fe6c60c072a94fae8fbcc1b1 http://archive.ubuntu.com/ubuntu/pool/main/libs/libsodium/libsodium23_1.0.18-1build3_amd64.deb
-e69e315e1596b6cf97a714ae797e55d42765664a739a0b30beac35164a4edaff http://archive.ubuntu.com/ubuntu/pool/universe/s/spdlog/libspdlog1.12_1.12.0+ds-2build1_amd64.deb
-e30d8b4b7769966185b5acb40ac81205467022c96d7b1688bf06a3eaded2b98c http://archive.ubuntu.com/ubuntu/pool/main/libt/libtasn1-6/libtasn1-6_4.19.0-3build1_amd64.deb
-b03fe3bf216e15dacd280bcef656070598ae414016991772e0041c8e50b207dd http://archive.ubuntu.com/ubuntu/pool/main/u/unbound/libunbound8_1.19.2-1ubuntu3_amd64.deb
-78acc4c141a499e0c1e4cc47ca8e9082996f3972662c4d92337669ecc9b0a519 http://archive.ubuntu.com/ubuntu/pool/main/libu/libunistring/libunistring5_1.1-2build1_amd64.deb
+083ced6efb23476cb4de4e441b741af02db5653e67fa7fcd6cf7e5f7b78f6101 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libe/libevent/libevent-2.1-7t64_2.1.12-stable-9ubuntu2.2_amd64.deb
+2a5264b572f5fe50fc9d63e115d308c79b9fb746d13cc55b5ea1f0f01a78daa7 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libe/libevent/libevent-core-2.1-7t64_2.1.12-stable-9ubuntu2.2_amd64.deb
+0adf5bc30f0326ad4aa36541f4dfa4a0d5f42c5564f74c0112caf8b3c13a7fbb https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libe/libevent/libevent-pthreads-2.1-7t64_2.1.12-stable-9ubuntu2.2_amd64.deb
+637e6a7744de08cd331a41f4efd0d24e6ea9064843dea9d1c6ca87bdb5f038a2 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libf/libffi/libffi8_3.4.6-1build1_amd64.deb
+0a9dd337aea7ae59aba44994a92dd2780365b534a714518477c4e906f0efd297 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/universe/f/fmtlib/libfmt9_9.1.0+ds1-2_amd64.deb
+285f8a505dfa8e1b33f357a9d8d3477ad35bf18c0b34771a6df4c25923f3ae0d https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/g/gmp/libgmp10_6.3.0+dfsg-2ubuntu6.1_amd64.deb
+b8944756260c5ea6b7fac019745f931f905aa7a4df0763676b1b25c911b692e2 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/g/gnutls28/libgnutls30t64_3.8.3-1.1ubuntu3.6_amd64.deb
+a9b5f7e9d49ba9060e1c933567046fbc6feab6096799cbf550b7214dc9b0f49b https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/n/nettle/libhogweed6t64_3.9.1-2.2build1.1_amd64.deb
+46bfd10df095a23b65f58115de47a547c9a2d14627749bd0423ae78c14be77d3 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libi/libidn2/libidn2-0_2.3.7-2build1.1_amd64.deb
+0cccf7701765b5a633b964ed551c2bd1c074cad17daea8fa20a4e9cad0adb5a8 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/universe/j/jemalloc/libjemalloc2_5.3.0-2build1_amd64.deb
+6d97fbc1972633083f08f51ccab433606c97bbceb897c631c66495117ca3406f https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/n/nettle/libnettle8t64_3.9.1-2.2build1.1_amd64.deb
+e7c58aeac19d89f5f1492dfaa52b8623bcd56edc40983f5243ad56d94f477bf2 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/p/p11-kit/libp11-kit0_0.25.3-4ubuntu2.2_amd64.deb
+74d6f8fbd65f7f71b6f4f4223bef5fb57c1c14cd4e9ce788ead2b88e8c3ee236 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libs/libsodium/libsodium23_1.0.18-1ubuntu0.24.04.1_amd64.deb
+e69e315e1596b6cf97a714ae797e55d42765664a739a0b30beac35164a4edaff https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/universe/s/spdlog/libspdlog1.12_1.12.0+ds-2build1_amd64.deb
+f82c9ad142f952ea523bda5bfca7bb0802af3a50b8c0f0dd9ec18cdfa104bde7 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libt/libtasn1-6/libtasn1-6_4.19.0-3ubuntu0.24.04.2_amd64.deb
+e1d2295698567b1dfadc940d7fd69a8bab9be617bb886de2fc8297de514df3b0 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/u/unbound/libunbound8_1.19.2-1ubuntu3.12_amd64.deb
+203d7657b5f54633fba1a9c9b784d556ef83c9f6787b3185ba55a88e07b865a3 https://snapshot.ubuntu.com/ubuntu/20261127T000000Z/pool/main/libu/libunistring/libunistring5_1.1-2build1.1_amd64.deb
 PINS
 )
 
