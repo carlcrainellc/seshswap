@@ -10,19 +10,26 @@
 # Usage:
 #   scripts/package-windows-setup.sh VERSION
 #
-# rusty-setup.exe comes from $RUSTY_SETUP if set (a local file), else from the
-# rusty-windows release. Either way it must match RUSTY_SHA256. A test build
-# of Rusty can be used by setting RUSTY_SETUP, RUSTY_VERSION, RUSTY_SHA256,
-# RUSTY_COMMIT and RUSTY_SOURCE (where its source is, for the notices).
+# The pinned Rusty below is a LOCAL build that has no GitHub release yet, so
+# rusty-setup.exe must be given as a file: RUSTY_SETUP=/path/rusty-setup.exe.
+# It must match RUSTY_SHA256. Set RUSTY_RELEASE to a published rusty-windows
+# release tag (with that release's RUSTY_SHA256, RUSTY_COMMIT) to download it
+# instead. RUSTY_VERSION is the name setup shows; RUSTY_SOURCE is where its
+# source is, for the notices.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 VER="${1:?usage: $0 VERSION}"
-RUSTY_VERSION="${RUSTY_VERSION:-v0.1.1-test}"
-RUSTY_SHA256="${RUSTY_SHA256:-f9f1bd8eb3666c38eb47022cc336e2e442b422a92403386d851ba980973068ac}"
-RUSTY_COMMIT="${RUSTY_COMMIT:-45e8e63251f5ae8a036f5315c5f81a838a7abebd}"
-RUSTY_SOURCE="${RUSTY_SOURCE:-https://github.com/carlcrainellc/rusty-windows/tree/$RUSTY_COMMIT}"
-RUSTY_URL="https://github.com/carlcrainellc/rusty-windows/releases/download/$RUSTY_VERSION/rusty-setup.exe"
+# Local build of rusty-windows branch fix/preflight-acl-clippy (not pushed, no release).
+RUSTY_RELEASE="${RUSTY_RELEASE:-}"
+RUSTY_VERSION="${RUSTY_VERSION:-237b2f9-local}"
+RUSTY_SHA256="${RUSTY_SHA256:-e5a11c9fa9bc8388fd2c19db36dac303653c800b8ed44209514f4656e9d5fa45}"
+RUSTY_COMMIT="${RUSTY_COMMIT:-237b2f9136ea91e92fb5e5f7902c428f0297424e}"
+if [[ -n "$RUSTY_RELEASE" ]]; then
+  RUSTY_SOURCE="${RUSTY_SOURCE:-https://github.com/carlcrainellc/rusty-windows/tree/$RUSTY_COMMIT}"
+else
+  RUSTY_SOURCE="${RUSTY_SOURCE:-rusty-windows commit $RUSTY_COMMIT (local build; source not published yet)}"
+fi
 OUTDIR="${OUTDIR:-$HERE/dist/release}"
 CACHE="${SESHSWAP_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/seshswap-build}"
 NAME="seshswap-$VER-windows-x86_64"
@@ -33,10 +40,19 @@ mkdir -p "$OUTDIR" "$CACHE"
 [[ -f "$ZIP" ]] || OUTDIR="$OUTDIR" "$HERE/scripts/package-windows.sh" "$VER"
 
 echo "== rusty-setup.exe $RUSTY_VERSION"
-RS="${RUSTY_SETUP:-$CACHE/rusty-setup-$RUSTY_VERSION.exe}"
-if [[ ! -f "$RS" ]]; then
-  curl -fsSL --retry 3 -o "$RS.part" "$RUSTY_URL"
-  mv "$RS.part" "$RS"
+if [[ -n "${RUSTY_SETUP:-}" ]]; then
+  RS="$RUSTY_SETUP"
+  [[ -f "$RS" ]] || { echo "RUSTY_SETUP=$RS: no such file" >&2; exit 1; }
+elif [[ -n "$RUSTY_RELEASE" ]]; then
+  RS="$CACHE/rusty-setup-$RUSTY_RELEASE.exe"
+  if [[ ! -f "$RS" ]]; then
+    curl -fsSL --retry 3 -o "$RS.part" \
+      "https://github.com/carlcrainellc/rusty-windows/releases/download/$RUSTY_RELEASE/rusty-setup.exe"
+    mv "$RS.part" "$RS"
+  fi
+else
+  echo "Rusty $RUSTY_VERSION is a local build with no GitHub release: set RUSTY_SETUP to its rusty-setup.exe (sha256 $RUSTY_SHA256)" >&2
+  exit 1
 fi
 echo "$RUSTY_SHA256  $RS" | sha256sum -c --status || { echo "rusty-setup.exe: SHA-256 mismatch ($RS)" >&2; exit 1; }
 
