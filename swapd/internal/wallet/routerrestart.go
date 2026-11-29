@@ -21,13 +21,19 @@ import (
 // Only the wallet page can call it: POST, the per-launch token, and the Origin check that guard
 // every /v1 call. It is refused while a swap is open, the same rule as connecting an exit.
 
-// RouterService is a Session Router service the installer set up, which an everyday user may
-// restart. The Windows build provides it (see cmd/seshswap).
+// RouterService is a Session Router service the installer set up, which the account that
+// installed it may restart (other accounts on the PC may not). The Windows build provides it (see cmd/seshswap).
 type RouterService interface {
 	// Installed says whether the service is there to restart.
 	Installed() bool
 	// Restart stops and starts it and waits until it answers on rpc ("tcp://host:port" or "host:port").
 	Restart(ctx context.Context, rpc string) error
+}
+
+// routerServiceAccess is implemented by a RouterService that can tell whether this account
+// may control it. Rusty lets only the installing user (and administrators) do so.
+type routerServiceAccess interface {
+	Allowed() bool
 }
 
 // RouterServiceCtl is set by the Windows build; nil elsewhere.
@@ -39,6 +45,7 @@ const (
 	msgRestartDirect   = "You're on a direct connection, so there's no router to restart."
 	msgRestartDone     = "Router restarted. Wait a few seconds, then try again."
 	msgRestartBusy     = "The router is already restarting."
+	msgRestartDenied   = "Only the Windows account that installed Session Router (Rusty), or an administrator, can restart it. Ask them to restart it, or to allow this account (see C:\\Rusty\\README.txt)."
 
 	// noRouteMarker is the part of msgExistingNoRoute the page looks for to show the button
 	// next to that error. A test keeps the two in step.
@@ -69,6 +76,9 @@ func (s *Server) routerRestartFor(mode string, openSwaps int) routerRestartInfo 
 	case mode == ModeBundled, mode == ModeAuto && s.usingBundled():
 		in = routerRestartInfo{Can: true, Kind: routerBundled}
 	case RouterServiceCtl != nil && RouterServiceCtl.Installed():
+		if a, ok := RouterServiceCtl.(routerServiceAccess); ok && !a.Allowed() {
+			return routerRestartInfo{Kind: routerService, Note: msgRestartDenied}
+		}
 		in = routerRestartInfo{Can: true, Kind: routerService}
 	default:
 		return routerRestartInfo{Kind: routerOther, Note: msgRestartOther}

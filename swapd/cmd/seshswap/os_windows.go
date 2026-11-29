@@ -72,8 +72,8 @@ func platformRouter(cfg *config, _ string) {
 		// unmapped an exit that didn't come up.
 		wallet.MapPreflight = rustyPreflight
 		wallet.LastRollback = rustyLastRollback
-		// The wallet's Restart router button restarts this service; an everyday user may
-		// (setup grants start, stop and query on it).
+		// The wallet's Restart router button restarts this service; the account that
+		// installed Rusty may (setup grants it start, stop and query on it).
 		wallet.RouterServiceCtl = rustyService{}
 	}
 	if cfg.Transport == "direct" {

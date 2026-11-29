@@ -24,6 +24,11 @@ type fakeService struct {
 }
 
 func (f *fakeService) Installed() bool { return f.installed }
+
+// deniedService is installed but this account may not control it.
+type deniedService struct{ fakeService }
+
+func (*deniedService) Allowed() bool { return false }
 func (f *fakeService) Restart(ctx context.Context, rpc string) error {
 	f.mu.Lock()
 	f.restarts = append(f.restarts, rpc)
@@ -286,5 +291,20 @@ func TestRestartButtonWiring(t *testing.T) {
 		if !strings.Contains(string(html), want) {
 			t.Errorf("web/index.html is missing %q", want)
 		}
+	}
+}
+
+func TestRestartRefusedForAnAccountTheServiceDoesNotAllow(t *testing.T) {
+	f := &deniedService{fakeService{installed: true}}
+	old := RouterServiceCtl
+	RouterServiceCtl = f
+	t.Cleanup(func() { RouterServiceCtl = old })
+	s, _ := exitTestServer(t)
+	in := s.routerRestartFor(ModeExisting, 0)
+	if in.Can || in.Kind != routerService || in.Note != msgRestartDenied {
+		t.Fatalf("not-allowed account: %+v", in)
+	}
+	if f.count() != 0 {
+		t.Fatal("restarted anyway")
 	}
 }

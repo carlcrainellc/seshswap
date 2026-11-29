@@ -11,7 +11,7 @@ import (
 
 // The logic behind the wallet's "Restart router" button for Rusty's Windows service. It runs
 // against a small interface so it is tested on any OS; routerservice_windows.go talks to the
-// Windows service manager with only the three rights an everyday user is given (start, stop,
+// Windows service manager with only the three rights the installing user is given (start, stop,
 // query), which is what rusty-setup grants.
 
 type svcState int

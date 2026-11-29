@@ -8,8 +8,8 @@ import (
 )
 
 // rustyService restarts Rusty's RustySessionRouter service through the Windows service manager.
-// It asks for exactly start, stop and query on that one service: what setup lets everyday
-// users do. It cannot (and does not try to) change the service's settings.
+// It asks for exactly start, stop and query on that one service: what setup lets the account
+// that installed Rusty do (other accounts on the PC get nothing). It cannot (and does not try to) change the service's settings.
 type rustyService struct{}
 
 const rustySvcName = "RustySessionRouter"
@@ -30,9 +30,21 @@ func openRusty(access uint32) (windows.Handle, windows.Handle, error) {
 	return m, h, nil
 }
 
-// Installed: the service exists (it can be queried).
+// Installed: the service exists. An account that may not even query it still sees it exists
+// (the service manager says "access denied", not "no such service").
 func (rustyService) Installed() bool {
 	m, h, err := openRusty(windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return err == windows.ERROR_ACCESS_DENIED
+	}
+	windows.CloseServiceHandle(h)
+	windows.CloseServiceHandle(m)
+	return true
+}
+
+// Allowed: this account may start, stop and query it.
+func (rustyService) Allowed() bool {
+	m, h, err := openRusty(svcRights)
 	if err != nil {
 		return false
 	}
@@ -72,7 +84,7 @@ func (rustyService) Restart(ctx context.Context, rpc string) error {
 	m, h, err := openRusty(svcRights)
 	if err != nil {
 		if errno, ok := err.(windows.Errno); ok && errno == windows.ERROR_ACCESS_DENIED {
-			return fmt.Errorf("this Windows account isn't allowed to restart it. Run the latest SeshSwap-setup.exe once, or restart it from an administrator window")
+			return fmt.Errorf("this Windows account isn't allowed to restart it: only the account that installed it and administrators may. Restart it from an administrator window, or have an administrator allow this account (see C:\\Rusty\\README.txt)")
 		}
 		return err
 	}
