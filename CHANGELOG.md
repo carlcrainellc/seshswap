@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Restart router: if the Session Router answers but this computer can't
+  reach the address it gives out, the wallet shows a Restart router button
+  in the error (and in Settings). It restarts the Rusty service (or the
+  router the wallet started itself). It is off while a swap is open, and it
+  can't restart a router you run yourself. The wallet no longer tells you to
+  open PowerShell.
+
 ## 0.1.8 — 23 November 2026
 
 - You can choose how many Monero confirmations to wait for: Settings →

@@ -258,7 +258,7 @@ func (s *Server) curSource() string {
 
 const msgNoExisting = "Couldn't find a working Session Router on this computer. Start yours, or choose Auto or Bundled in Settings."
 
-const msgExistingNoRoute = "Your Session Router answers .sesh names, but this computer can't reach the address it gives out. If you just unmapped an exit, restart Rusty (Restart-Service RustySessionRouter) and try again."
+const msgExistingNoRoute = "Your Session Router answers .sesh names, but this computer can't reach the address it gives out. If you just unmapped an exit, restart the router and try again."
 
 type userReqKey struct{}
 

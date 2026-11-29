@@ -499,7 +499,8 @@ function quotesBox(q) {
     <td>${m.bondEth ? esc(m.bondEth)+" ETH" : "—"}<div class="a">up to ${m.maxEth ? esc(m.maxEth)+" ETH" : "—"}</div></td>
     <td>${m.ok ? esc(m.xmr)+" XMR" : "—"}${m.ok && m.offBps ? `<div class="a">${(m.offBps/100).toFixed(1)}% from feed</div>` : ""}</td>
     <td class="why">${m.best ? "Best quote" : m.ok ? "OK" : esc(m.reason||"")}<div class="a">${(m.ms/1000).toFixed(1)} s</div></td></tr>`).join("");
-  return `<div><label>Makers asked</label><table class="q" data-testid="maker-quotes"><thead><tr><th>Maker</th><th>Bond</th><th>Quote</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+  const noRoute = qs.some(m => !m.ok && String(m.reason||"").includes(NO_ROUTE_WORDS));
+  return `<div><label>Makers asked</label>${noRoute ? routerRestartBox(true) : ""}<table class="q" data-testid="maker-quotes"><thead><tr><th>Maker</th><th>Bond</th><th>Quote</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${q.fallback ? `<div class="a">No bonded maker gave a usable quote, so this one is from your configured maker.</div>` : ""}
     <div class="a">Each maker has put up a bond on-chain. A maker's largest swap is limited by its bond, and its price must be close to the price feed.</div></div>`;
 }
@@ -685,6 +686,9 @@ function settings() {
         <input type="text" id="exit-rpc" data-testid="exit-rpc" value="${esc(se.exitRouterRpc||"")}" placeholder="tcp://127.0.0.1:1190 (optional)">
         <div class="a">Only needed if you want exits to go through a router you run yourself. It must be the exit build of 1.1.1 with its RPC turned on. Leave it empty to use the bundled router.</div></div>` : ""}
       <div class="actions"><button class="btn" data-act="save-settings">Save connection</button></div>
+      <div data-testid="settings-router"><label>Session Router</label>
+        <div class="a">If .sesh addresses stop working, restarting the router often fixes it. It also disconnects any exit.</div>
+        ${routerRestartBox(false)}</div>
       <hr style="border:0;border-top:1px solid var(--line);width:100%">
       <div><label>Monero confirmations</label>
         <div class="a">How long your wallet waits for the XMR to settle before it finishes the swap. Each extra confirmation adds about 2 minutes.</div>
@@ -708,7 +712,28 @@ function settings() {
   `, {nav:"settings"});
 }
 
-function err(){ return state.err ? `<div class="err" data-testid="error">${esc(state.err)}</div>` : ""; }
+// The router-restart control: a button when SeshSwap can restart the router in use, plain words when it can't.
+// "restart-router" is the act name; the button is shown inline with the "can't reach the address" error
+// (its words are matched here and checked against the server's message by a test) and in Settings.
+const NO_ROUTE_WORDS = "can't reach the address it gives out";
+function routerRestartBox(inline) {
+  const rr = (state.status || {}).routerRestart;
+  if (!rr || !rr.kind) return "";
+  if (!rr.can) return `<div class="a" data-testid="restart-router-note">${esc(rr.note || "")}</div>`;
+  const busy = !!state.routerBusy;
+  const off = busy || !!rr.blocked;
+  return `<div class="restart-router" data-testid="restart-router-box">
+    <div class="actions"><button class="btn ghost" data-act="restart-router" data-testid="restart-router" ${off ? "disabled" : ""}>${busy ? "Restarting…" : "Restart router"}</button></div>
+    ${rr.blocked ? `<div class="a" data-testid="restart-router-blocked">${esc(rr.blocked)}</div>` : ""}
+    ${state.routerMsg ? `<div class="${state.routerMsg.ok ? "ok" : "err"}" data-testid="restart-router-result">${esc(state.routerMsg.text)}</div>` : ""}
+    ${inline && rr.kind === "service" ? `<div class="a" data-testid="restart-router-fallback">Or restart it yourself: run Restart-Service RustySessionRouter in an administrator PowerShell.</div>` : ""}
+  </div>`;
+}
+function err(){
+  if (!state.err) return "";
+  const fix = String(state.err).includes(NO_ROUTE_WORDS) ? routerRestartBox(true) : "";
+  return `<div class="err" data-testid="error">${esc(state.err)}</div>${fix}`;
+}
 
 
 function confirmSatchel() {
@@ -972,7 +997,7 @@ async function go(name, id) {
 }
 
 async function act(name) {
-  state.err = "";
+  if (name !== "restart-router") { state.err = ""; state.routerMsg = null; } // the restart keeps the error it is fixing on screen
   try {
     if (name === "unlock") {
       const pw = $("#pw").value;
@@ -1093,6 +1118,16 @@ async function act(name) {
       finally { state.faucetBusy = false; }
     }
     if (name.startsWith("send-")) await sendAct(name);
+    if (name === "restart-router") {
+      state.routerBusy = true; state.routerMsg = null; render();
+      try {
+        state.status = await api("/v1/status"); // the swap rule is checked again on the server
+        const j = await api("/v1/router/restart", {method:"POST", body:"{}"});
+        state.routerMsg = {ok:true, text:j.message || "Router restarted. Wait a few seconds, then try again."};
+      } catch(e) { state.routerMsg = {ok:false, text:e.message}; }
+      finally { state.routerBusy = false; }
+      try { state.status = await api("/v1/status"); } catch(e) {}
+    }
     if (name === "show-backup") {
       const j = await api("/v1/wallet/backup", {method:"POST", body: JSON.stringify({password: $("#pw-bak").value})});
       state.backupWords = j.words;
@@ -1123,6 +1158,7 @@ setInterval(async () => {
   try {
     const st = await api("/v1/status");
     state.status.connection = st.connection;
+    state.status.routerRestart = st.routerRestart;
     const el = document.getElementById("conn");
     if (el) el.innerHTML = connLine(st);
   } catch(e) {}

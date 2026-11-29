@@ -88,6 +88,8 @@ type Server struct {
 	Cfg Config
 	Log func(string, ...any)
 
+	restarting int32 // 1 while the router is being restarted (routerrestart.go)
+
 	token string // per launch; only the wallet page has it (see checkOrigin)
 
 	mu       sync.Mutex
@@ -179,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/v1/exits/router", s.wrap(s.exitsRouter))
 	mux.HandleFunc("/v1/exits/unmap", s.wrap(s.exitsUnmap))
 	mux.HandleFunc("/v1/exits/map", s.wrap(s.exitsMap))
+	mux.HandleFunc("/v1/router/restart", s.wrap(s.routerRestart))
 	mux.HandleFunc("/v1/satchel/propose", s.wrap(s.satchelPropose))
 	mux.HandleFunc("/v1/satchel/pending", s.wrap(s.satchelPending))
 	mux.HandleFunc("/v1/satchel/approve", s.wrap(s.satchelApprove))
@@ -372,6 +375,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		st["pending"] = s.proposal
 	}
 	st["exitsEnabled"] = s.exitsEnabled()
+	st["routerRestart"] = s.routerRestartFor(s.mode(), s.openCount())
 	if s.reg.assets != nil {
 		st["swapAssets"] = s.reg.assets
 	}
