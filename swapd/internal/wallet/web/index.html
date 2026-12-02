@@ -227,7 +227,8 @@ function unlock() {
     <p class="lead">Enter the password you chose when you created this wallet. This is not your 24-word backup.</p>
     <div><label>Password</label><input type="password" id="pw" data-testid="password" autofocus></div>
     ${err()}
-    <div class="actions"><button class="btn big" data-act="unlock" data-testid="unlock">Unlock</button></div>
+    <div class="actions"><button class="btn big" data-act="unlock" data-testid="unlock" ${state.unlocking?"disabled":""}>${state.unlocking ? "Unlocking…" : "Unlock"}</button></div>
+    ${state.unlocking ? `<div class="a" data-testid="unlocking">Opening your ETH and Monero wallets. This can take up to a minute.</div>` : ""}
   </div></div>`;
 }
 
@@ -1001,7 +1002,9 @@ async function act(name) {
   try {
     if (name === "unlock") {
       const pw = $("#pw").value;
-      await api("/v1/wallet/unlock", {method:"POST", body: JSON.stringify({password: pw})});
+      state.unlocking = true; render();
+      try { await api("/v1/wallet/unlock", {method:"POST", body: JSON.stringify({password: pw})}); }
+      finally { state.unlocking = false; }
       await boot();
       return;
     }
