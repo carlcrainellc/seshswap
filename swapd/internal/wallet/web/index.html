@@ -142,8 +142,18 @@
   tr.best td { color: var(--accent); }
   td.why { color: var(--muted); }
   .mono { font-family: ui-monospace, "IBM Plex Mono", monospace; font-size: 13px; }
+  .main { min-width: 0; overflow-wrap: anywhere; }
+  input, textarea, select { max-width: 100%; }
+  table.q { display: block; overflow-x: auto; }
   @media (max-width: 720px) {
-    .sidebar { display: none; }
+    /* narrow window (half-screen snap, 200% zoom): the menu becomes a bar across the top instead of vanishing */
+    #app { flex-direction: column; }
+    .sidebar { width: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px;
+      padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .brand { margin: 0 8px 0 0; }
+    .navbtn { width: auto; padding: 6px 10px; }
+    .side-foot { margin-top: 0; width: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 4px 8px; }
+    .side-foot .actions { margin: 0; }
     .main { padding: 20px; }
     .words { grid-template-columns: repeat(2, 1fr); }
   }
@@ -862,7 +872,7 @@ function exitRouterCard() {
   const mapBtns = !mapped.length && r.reachable && leased.length && !x.connected
     ? `<div class="actions">${[...new Set(leased.map(l=>l.listingId))].map(id => `<button class="btn" data-exit-connect="${id}" data-testid="router-map">Map exit #${esc(id)} (full tunnel)</button>`).join("")}</div>` : "";
   const byAddr = !mapped.length && r.reachable && !x.connected
-    ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input id="map-addr" data-testid="map-addr" placeholder="exit address….sesh" style="min-width:320px" value="${esc(state.mapAddr||"")}">
+    ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input id="map-addr" data-testid="map-addr" placeholder="exit address….sesh" style="min-width:min(320px,100%)" value="${esc(state.mapAddr||"")}">
         <button class="btn ghost" data-act="exit-map-addr" data-testid="map-addr-go">Map</button></div>
       <div class="a">Map any exit by its address: time you paid for is used, otherwise it works on an open exit or one whose operator allowed your address.</div>` : "";
   const self = r.self ? `<div class="a">This router's address: <span class="mono" data-testid="router-self">${esc(r.self)}</span> <button class="btn ghost" data-copy="${esc(r.self)}">Copy</button></div>` : "";
