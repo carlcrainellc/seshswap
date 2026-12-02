@@ -121,7 +121,7 @@ func startMonero(ctx context.Context, bin, dataDir, daemon, nettype string, logL
 	m := &moneroRPC{port: port, user: "seshswap", pass: hex.EncodeToString(rb[:]), done: make(chan struct{})}
 	wdir := filepath.Join(dataDir, "xmr-wallets")
 	runDir := filepath.Join(dataDir, "run")
-	for _, d := range []string{wdir, runDir} {
+	for _, d := range []string{wdir, runDir, filepath.Join(dataDir, "logs")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -131,6 +131,11 @@ func startMonero(ctx context.Context, bin, dataDir, daemon, nettype string, logL
 		return nil, fmt.Errorf("bad Monero node address %q", daemon)
 	}
 	daemonAddr := u.Host
+	// monero-wallet-rpc reads its config file in the ANSI code page on
+	// Windows, so a profile folder with letters outside it (C:\Users\Zoë…)
+	// came out garbled and it quit with "Failed to create directory". It
+	// starts in runDir (m.cmd.Dir below), so the options use paths relative to
+	// that: plain ASCII, whatever the user's name is.
 	conf := []string{
 		"daemon-address=" + daemonAddr,
 		"untrusted-daemon=1",
@@ -138,8 +143,8 @@ func startMonero(ctx context.Context, bin, dataDir, daemon, nettype string, logL
 		fmt.Sprintf("rpc-bind-port=%d", port),
 		"rpc-login=" + m.user + ":" + m.pass,
 		"rpc-ssl=disabled",
-		"wallet-dir=" + wdir,
-		"log-file=" + filepath.Join(dataDir, "logs", "monero-wallet-rpc.log"),
+		"wallet-dir=../xmr-wallets",
+		"log-file=../logs/monero-wallet-rpc.log",
 		fmt.Sprintf("log-level=%d", max(0, min(logLevel, 4))),
 		"max-log-files=2",
 		"non-interactive=1",
