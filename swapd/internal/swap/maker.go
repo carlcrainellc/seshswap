@@ -508,18 +508,19 @@ func lateAck(state *eth.State, now uint64) bool {
 	return cf != 0 && now >= cf
 }
 
-var needRE = regexp.MustCompile(`fee too low: need >= ([0-9]+) wei`)
+var needRE = regexp.MustCompile(`fee too low: need >= ([0-9]+) (wei|token units)`)
 
-// raiseFeeFor reads a relayer's "fee too low: need >= N wei" refusal and returns the fee
-// to offer instead: N plus 10%. It returns nil (self-relay instead) when the asset isn't
-// the native coin, the ask is no higher than what we offered, or it is half the locked value
-// or more, since the maker would then give away most of the swap to save its own gas.
+// raiseFeeFor reads a relayer's "fee too low: need >= N wei" (ETH) or "... N token units"
+// (ERC-20) refusal and returns the fee to offer instead: N plus 10%. It returns nil (self-relay
+// instead) when the refusal's unit doesn't match the asset, the ask is no higher than what we
+// offered, or it is half the locked value or more, since the maker would then give away most
+// of the swap to save its own gas.
 func raiseFeeFor(err error, offered, value *big.Int, native bool) *big.Int {
-	if err == nil || !native || value == nil {
+	if err == nil || value == nil {
 		return nil
 	}
 	m := needRE.FindStringSubmatch(err.Error())
-	if m == nil {
+	if m == nil || (m[2] == "wei") != native {
 		return nil
 	}
 	need, ok := new(big.Int).SetString(m[1], 10)
