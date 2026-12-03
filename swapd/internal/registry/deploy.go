@@ -7,7 +7,7 @@ import (
 )
 
 // DeployParams mirrors SeshRegistry.Params. Every amount here is a
-// PLACEHOLDER for testnets; the real numbers are Max's call.
+// PLACEHOLDER for testnets; the real numbers are still to be decided.
 type DeployParams struct {
 	Swap            eth.Address
 	SiteMinBond     *big.Int

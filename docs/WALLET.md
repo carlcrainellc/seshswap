@@ -235,14 +235,16 @@ both addresses. `PUT /v1/settings` accepts `transport`, `makerSeshUrl` and
 `makerUrl`. `GET /v1/status` has a `connection` object
 (`mode`, `state`, `label`, `detail`, `startupMs`, `launches`).
 
-### Windows (not the target yet)
+### Windows
 
-Session Router on Windows uses the **wintun** driver: `wintun.dll` must sit
-next to `session-router.exe`, and the first run that creates the adapter
-needs Administrator rights. The wallet's guard on Windows simply runs the router
-(there is no parent-death signal), and the permission check is skipped.
-Packaging for Windows (a signed `session-router.exe` + `wintun.dll`, adapter
-creation at install time) is not done yet.
+On Windows the router is Rusty's Session Router service, installed by
+`SeshSwap-setup.exe` (Rusty lives in `C:\Rusty`); the wallet does not bundle a
+router there. Setup makes the service start by itself after Windows starts.
+The wallet talks to it on `127.0.0.1:1190` (RPC) and `127.0.0.1:53` (`.sesh`
+names). If the service is installed but stopped, the wallet says so and offers
+**Restart router** (the account that installed Rusty, or an administrator, may
+use it). The setup program is not code-signed yet, so Windows shows an
+"unknown publisher" warning.
 
 ### Measured startup inside the wallet
 

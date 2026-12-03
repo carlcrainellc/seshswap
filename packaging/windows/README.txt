@@ -9,14 +9,19 @@ service) if it isn't there yet, keeping any key you already have, then this
 wallet, with a Start menu entry.
 
 This zip on its own
-1. Install Rusty first (rusty-setup.exe from github.com/carlcrainellc/rusty-windows)
-   and start its service once, in an admin PowerShell:
+1. Install Rusty first (the rusty-setup-*.exe asset on the latest release at
+   github.com/carlcrainellc/rusty-windows). Setup installs it as an
+   automatic-start service; start it once now, in an admin PowerShell:
      sc.exe start RustySessionRouter
 2. Unzip this folder anywhere and double-click seshswap.exe.
 
-Your browser opens the wallet at http://127.0.0.1:7676. Make a wallet, write
-down the 24 words, then press Get test coins. Keep the SeshSwap window open
-while you use it; closing it (or Ctrl-C) quits.
+Your browser opens the wallet at http://127.0.0.1:7676 (or the next free port
+if another program or another Windows account is using 7676). The link carries
+a one-time key, so only your account can open the page. If the browser doesn't
+open, use the link printed in the SeshSwap window, or run  seshswap.exe open
+for a new one. Make a wallet, write down the 24 words, then press Get test
+coins. Keep the SeshSwap window open while you use it; closing it (or Ctrl-C)
+quits.
 
 How it uses Rusty
 Private swaps and exits go through Rusty's Session Router service:
@@ -39,6 +44,7 @@ SeshSwap and press Unmap, or run  C:\Rusty\rusty-ctl.exe unmap <exit>.sesh
 
 Other commands (in a terminal in this folder)
   seshswap.exe check     check monero-wallet-rpc and Rusty's service
+  seshswap.exe open      open the running wallet with a fresh link
   seshswap.exe stop      quit a running SeshSwap
 
 Your wallet

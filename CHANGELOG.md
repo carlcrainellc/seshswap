@@ -16,8 +16,21 @@
   data charge, and double it after an out-of-gas revert. A fixed 400,000 limit
   was used up by that charge on 2 Dec 2026 and a testnet claim waited four
   hours.
-
-- Restart router: if the Session Router answers but this computer can't
+- A maker whose relayer answers "fee too low: need >= N wei" now offers N
+  plus 10% on the next try, as long as that is under half the swap, instead
+  of falling back to paying for the claim itself. The maker follows the
+  relayer's minimum.
+- Windows: a user name with accents or other non-ASCII letters (for example
+  `Zoë`) no longer stops the Monero wallet from opening. SeshSwap starts
+  `monero-wallet-rpc` with relative ASCII paths.
+- The wallet menu stays usable in narrow windows (half-screen snap, 200%
+  zoom). It used to disappear below 720 px with nothing in its place, and
+  Directory and Settings overflowed sideways at 800 px.
+- Unlocking shows "Unlocking…" while the wallet opens (up to a minute on a
+  small Windows machine).
+- `SeshSwap-setup.exe` pins Rusty v0.1.2 (a published release, checked by
+  SHA-256) instead of needing a local file.
+- Restart router: if the Session Router answers but this computer can't: if the Session Router answers but this computer can't
   reach the address it gives out, the wallet shows a Restart router button
   in the error (and in Settings). It restarts the Rusty service (or the
   router the wallet started itself). It is off while a swap is open, and it

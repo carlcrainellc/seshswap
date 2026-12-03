@@ -38,6 +38,18 @@ Optional: `./install.sh` adds SeshSwap to your app menu (no sudo).
 `./seshswap check` checks that the bundled programs run on your machine.
 Your wallet lives in `~/.seshswap`.
 
+## Install (Windows 10 and 11, 64-bit)
+
+Download `SeshSwap-setup-<version>.exe` from
+[Releases](https://github.com/carlcrainellc/seshswap/releases) and run it. It
+installs Rusty (the Session Router service, in `C:\Rusty`) if it isn't there,
+then the wallet in `C:\Program Files\SeshSwap`, and adds a Start menu entry.
+Windows asks for administrator approval, and warns that the publisher is
+unknown because the installer is not code-signed yet. Open **SeshSwap** from
+the Start menu and keep its window open while you use it. Your wallet lives in
+`%LOCALAPPDATA%\SeshSwap`. To remove it, run `SeshSwap-setup.exe -uninstall`
+(it keeps Rusty and your wallet files).
+
 ## Confirmations
 
 Before it finishes a swap, the wallet waits for the XMR to get enough Monero
