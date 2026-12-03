@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Another account on the same computer can no longer read the wallet page's
+  API token. The page is served only to a browser that opens SeshSwap's own
+  link (a one-time key after the `#`, traded for an HttpOnly, SameSite=Strict
+  cookie). `seshswap open` makes a fresh link. If another program or another
+  Windows account already holds port 7676, SeshSwap uses the next free port
+  instead of opening their wallet.
+- Windows setup makes Rusty's service start by itself after Windows starts
+  (delayed automatic start) and restart if it stops. When the router is
+  installed but stopped, the wallet says so and offers Restart router, not
+  the Linux `fetch-session-router.sh` text.
+- Claims and refunds on Arbitrum now size their gas limit for the Ethereum
+  data charge, and double it after an out-of-gas revert. A fixed 400,000 limit
+  was used up by that charge on 2 Dec 2026 and a testnet claim waited four
+  hours.
+
 - Restart router: if the Session Router answers but this computer can't
   reach the address it gives out, the wallet shows a Restart router button
   in the error (and in Settings). It restarts the Rusty service (or the
