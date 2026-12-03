@@ -330,3 +330,16 @@ func TestStoppedServiceSaysSoNotFetchScript(t *testing.T) {
 		t.Fatalf("without the service the old text should stay: %v", err)
 	}
 }
+
+// With Rusty's service installed, "no router answering" is the service-stopped text
+// (the one the UI pairs with Restart router); without it, the generic Linux text.
+func TestNoExistingMsgFollowsService(t *testing.T) {
+	withService(t, &fakeService{installed: true})
+	if got := noExistingMsg(); got != msgServiceStopped || !strings.Contains(got, notRunningMarker) {
+		t.Fatalf("installed: %q", got)
+	}
+	withService(t, &fakeService{installed: false})
+	if got := noExistingMsg(); got != msgNoExisting {
+		t.Fatalf("not installed: %q", got)
+	}
+}

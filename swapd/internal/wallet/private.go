@@ -195,7 +195,7 @@ func (s *Server) seshLookup(ctx context.Context, host, port string) (string, err
 	case ModeExisting:
 		addr, err := s.ext.lookup(ctx, host, port, true)
 		if err != nil {
-			msg := msgNoExisting
+			msg := noExistingMsg()
 			if strings.Contains(err.Error(), errNoRoute.Error()) {
 				msg = msgExistingNoRoute
 			}
@@ -261,6 +261,15 @@ func (s *Server) curSource() string {
 	s.useMu.Lock()
 	defer s.useMu.Unlock()
 	return s.source
+}
+
+// noExistingMsg is the "no router answering" text: on Windows with Rusty's service
+// installed it says the service isn't running (and the UI offers Restart router).
+func noExistingMsg() string {
+	if RouterServiceCtl != nil && RouterServiceCtl.Installed() {
+		return msgServiceStopped
+	}
+	return msgNoExisting
 }
 
 const msgNoExisting = "Couldn't find a working Session Router on this computer. Start yours, or choose Auto or Bundled in Settings."
@@ -381,7 +390,7 @@ func (s *Server) connStatus() map[string]any {
 		case es.Err != "" && mode == ModeExisting:
 			out["state"] = string(srouter.Failed)
 			out["label"] = "Private connection failed"
-			out["detail"] = msgNoExisting
+			out["detail"] = noExistingMsg()
 		default:
 			out["state"] = string(srouter.Off)
 			out["label"] = "Private connection through your own Session Router (checked when you get a quote or swap)"
