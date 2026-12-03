@@ -163,6 +163,8 @@
 <div id="app"></div>
 <script>
 const $ = (s, el=document) => el.querySelector(s);
+// A launcher link carries a one-time key after the #. This browser already has a session, so the key was not used: drop it from the address bar.
+if (location.hash.length > 1) history.replaceState(null, "", location.pathname + location.search);
 const TOKEN = (document.querySelector('meta[name="wallet-token"]')||{}).content || "";
 const state = { status: null, balances: null, screen: "boot", words: null, checks: null, quote: null, swap: null, swaps: [], settings: null, err: "", draft: {} };
 
