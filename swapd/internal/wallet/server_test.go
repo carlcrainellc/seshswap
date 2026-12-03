@@ -41,7 +41,7 @@ func signIn(t testing.TB, h http.Handler, secret string) *http.Cookie {
 		t.Fatalf("sign-in: %d %s", w.Code, w.Body.String())
 	}
 	for _, c := range w.Result().Cookies() {
-		if c.Name == sessionCookie {
+		if strings.HasPrefix(c.Name, sessionCookie) {
 			return c
 		}
 	}

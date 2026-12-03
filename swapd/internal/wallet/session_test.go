@@ -75,7 +75,7 @@ func TestSessionRefusals(t *testing.T) {
 	if w := get(h, "/session", nil); w.Code != 405 {
 		t.Fatalf("GET /session: %d", w.Code)
 	}
-	if w := get(h, "/", &http.Cookie{Name: sessionCookie, Value: "guess"}); strings.Contains(w.Body.String(), "wallet-token") {
+	if w := get(h, "/", &http.Cookie{Name: sessionCookie + "_7676", Value: "guess"}); strings.Contains(w.Body.String(), "wallet-token") {
 		t.Fatal("a made-up cookie got the page")
 	}
 	// a page on another site can't start one either
@@ -104,5 +104,13 @@ func TestLaunchFileIsPrivateAndRotates(t *testing.T) {
 	signIn(t, h, first)
 	if next := ReadLaunchSecret(s.Cfg.DataDir); next == first || next != s.LaunchSecret() {
 		t.Fatal("file was not rewritten after use")
+	}
+}
+
+func TestCookieNameIncludesPort(t *testing.T) {
+	a := &Server{Cfg: Config{Listen: "127.0.0.1:7676"}}
+	b := &Server{Cfg: Config{Listen: "127.0.0.1:7677"}}
+	if a.cookieName() == b.cookieName() {
+		t.Fatalf("two wallets on one host share a cookie name: %q", a.cookieName())
 	}
 }

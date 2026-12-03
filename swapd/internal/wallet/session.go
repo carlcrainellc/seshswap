@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -86,8 +87,18 @@ func ReadLaunchSecret(dir string) string {
 	return string(b)
 }
 
+// cookieName: browsers share cookies between ports on 127.0.0.1, so two wallets (this
+// account's second one, or another account's) would overwrite each other's cookie
+// and keep signing each other out. The port is part of the name.
+func (s *Server) cookieName() string {
+	if _, port, err := net.SplitHostPort(s.Cfg.Listen); err == nil && port != "" {
+		return sessionCookie + "_" + port
+	}
+	return sessionCookie
+}
+
 func (s *Server) hasSession(r *http.Request) bool {
-	c, err := r.Cookie(sessionCookie)
+	c, err := r.Cookie(s.cookieName())
 	if err != nil || c.Value == "" {
 		return false
 	}
@@ -130,7 +141,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 	if err := s.WriteLaunchFile(); err != nil {
 		s.logf("launch secret: %v", err)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
