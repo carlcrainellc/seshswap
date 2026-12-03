@@ -95,3 +95,19 @@ func TestConfsPolicy(t *testing.T) {
 		t.Fatal("no time left to lock XMR inside d1")
 	}
 }
+
+func TestBumpedGasDoublesAndCaps(t *testing.T) {
+	cases := []struct {
+		gas   uint64
+		bumps int
+		want  uint64
+	}{
+		{400_000, 0, 400_000}, {400_000, 1, 800_000}, {400_000, 2, 1_600_000},
+		{400_000, 3, eth.MaxRevealGas}, {1_800_000, 1, eth.MaxRevealGas}, {eth.MaxRevealGas, 3, eth.MaxRevealGas},
+	}
+	for _, c := range cases {
+		if got := bumpedGas(c.gas, c.bumps); got != c.want {
+			t.Fatalf("bumpedGas(%d,%d)=%d want %d", c.gas, c.bumps, got, c.want)
+		}
+	}
+}

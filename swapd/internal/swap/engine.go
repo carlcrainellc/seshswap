@@ -444,7 +444,25 @@ func (e *Engine) sendIntent(ctx context.Context, r *Record, kind string, key *et
 const (
 	GasRefund = 300_000
 	GasClaim  = 400_000
+
+	// What the contract itself spends on a claim or refund, with room for ERC-20
+	// transfers. On Arbitrum the limit must also cover the Ethereum-data charge,
+	// which changes with Ethereum gas prices: see eth.Client.RevealGasLimit.
+	execGasReveal = 250_000
 )
+
+const maxGasBump = 3
+
+// bumpedGas doubles gas once per earlier out-of-gas revert, up to the cap.
+func bumpedGas(gas uint64, bumps int) uint64 {
+	for i := 0; i < bumps && gas < eth.MaxRevealGas; i++ {
+		gas *= 2
+	}
+	if gas > eth.MaxRevealGas {
+		gas = eth.MaxRevealGas
+	}
+	return gas
+}
 
 // sendReveal is sendIntent for a claim or refund. It refuses to sign unless more
 // than Policy.Margin of the window is left (deadline = the contract time limit,
@@ -457,6 +475,15 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 	if kind == "refund" {
 		gas = GasRefund
 	}
+	// Never ask the node about the real calldata (it holds the secret), but do
+	// size the limit for the data charge on Arbitrum. A fixed 400k limit was
+	// swallowed whole by that charge on 2 Dec 2026 and the claim could not land
+	// for four hours.
+	if g := e.K.C.RevealGasLimit(ctx, e.K.Addr, len(data), execGasReveal, gas); g != gas {
+		e.logf(r, "%s: gas limit %d (Ethereum data charge is high right now)", kind, g)
+		gas = g
+	}
+	gas = bumpedGas(gas, r.GasBump)
 	tx, err := e.K.C.BuildTxFixedGas(ctx, key, &e.K.Addr, nil, data, gas)
 	if err != nil {
 		return fmt.Errorf("%s: build failed: %w", kind, err)
@@ -464,7 +491,7 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 	raw, h := tx.Sign(key)
 	prevPhase := r.Phase
 	p := &PendingTx{Kind: kind, Raw: hex.EncodeToString(raw), Hash: h, Reveal: true, Deadline: deadline,
-		Nonce: tx.Nonce, FeeCap: tx.FeeCap.String(), TipCap: tx.TipCap.String()}
+		Nonce: tx.Nonce, Gas: gas, FeeCap: tx.FeeCap.String(), TipCap: tx.TipCap.String()}
 	if deadline != 0 {
 		p.SafeUntil = deadline - e.Policy.Margin
 	}
@@ -569,7 +596,11 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 	}
 	r.Pending = nil
 	if !rc.OK() {
-		e.logf(r, "%s reverted (tx %s)", p.Kind, p.Hash.Hex())
+		e.logf(r, "%s reverted (tx %s, gas used %d of %d)", p.Kind, p.Hash.Hex(), rc.Gas(), p.Gas)
+		if p.Reveal && p.Gas != 0 && rc.Gas() >= p.Gas/10*9 && r.GasBump < maxGasBump {
+			r.GasBump++ // it ran out of gas: the next attempt gets double
+			e.logf(r, "%s ran out of gas; the next attempt will allow more", p.Kind)
+		}
 		return true, nil
 	}
 	e.logf(r, "%s mined in block %d (gas %d)", p.Kind, rc.Block(), rc.Gas())

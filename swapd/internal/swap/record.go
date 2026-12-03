@@ -77,6 +77,7 @@ type PendingTx struct {
 	Deadline  uint64 `json:"deadline,omitempty"`  // contract deadline; after it the tx can only revert
 	Broadcast bool   `json:"broadcast,omitempty"` // a node accepted it at least once
 	Nonce     uint64 `json:"nonce,omitempty"`
+	Gas       uint64 `json:"gas,omitempty"`    // gas limit signed
 	FeeCap    string `json:"feeCap,omitempty"` // decimal wei, for a same-nonce cancel
 	TipCap    string `json:"tipCap,omitempty"`
 }
@@ -85,6 +86,7 @@ type PendingTx struct {
 // It contains secrets and is only ever stored encrypted.
 type Record struct {
 	ID      string `json:"id"`
+	GasBump int    `json:"gasBump,omitempty"` // times a claim/refund ran out of gas; each doubles the next limit (max 3)
 	Role    Role   `json:"role"`
 	Phase   Phase  `json:"phase"`
 	Created int64  `json:"created"`
