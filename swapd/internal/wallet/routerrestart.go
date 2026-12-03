@@ -36,6 +36,12 @@ type routerServiceAccess interface {
 	Allowed() bool
 }
 
+// routerServiceState is implemented by a RouterService that can tell whether the service is
+// stopped. A stopped router carries no traffic, so starting it can't cut off an open swap.
+type routerServiceState interface {
+	Stopped() bool
+}
+
 // RouterServiceCtl is set by the Windows build; nil elsewhere.
 var RouterServiceCtl RouterService
 
@@ -82,6 +88,11 @@ func (s *Server) routerRestartFor(mode string, openSwaps int) routerRestartInfo 
 			return routerRestartInfo{Kind: routerService, Note: msgRestartDenied}
 		}
 		in = routerRestartInfo{Can: true, Kind: routerService}
+		// After a reboot the delayed-auto service is still stopped: let the user start it,
+		// even with a swap open, rather than show a disabled button.
+		if st, ok := RouterServiceCtl.(routerServiceState); ok && st.Stopped() {
+			return in
+		}
 	default:
 		return routerRestartInfo{Kind: routerOther, Note: msgRestartOther}
 	}

@@ -53,6 +53,19 @@ func (rustyService) Allowed() bool {
 	return true
 }
 
+// Stopped: the service is installed and stopped. Any error (including access denied) is "not known
+// to be stopped", so the open-swap rule still applies.
+func (rustyService) Stopped() bool {
+	m, h, err := openRusty(windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseServiceHandle(m)
+	defer windows.CloseServiceHandle(h)
+	st, err := scmCtl{h}.State()
+	return err == nil && st == svcStopped
+}
+
 type scmCtl struct{ h windows.Handle }
 
 func (c scmCtl) State() (svcState, error) {

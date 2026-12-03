@@ -25,6 +25,11 @@ type fakeService struct {
 
 func (f *fakeService) Installed() bool { return f.installed }
 
+// stoppedService is installed and stopped (after a reboot, before delayed-auto start).
+type stoppedService struct{ fakeService }
+
+func (*stoppedService) Stopped() bool { return true }
+
 // deniedService is installed but this account may not control it.
 type deniedService struct{ fakeService }
 
@@ -122,6 +127,31 @@ func TestRestartRefusedWhileASwapIsOpen(t *testing.T) {
 	}
 	if f.count() != 0 {
 		t.Fatal("the router was restarted under an open swap")
+	}
+}
+
+func TestStoppedServiceCanBeStartedWithASwapOpen(t *testing.T) {
+	f := &stoppedService{fakeService{installed: true}}
+	old := RouterServiceCtl
+	RouterServiceCtl = f
+	t.Cleanup(func() { RouterServiceCtl = old })
+	s, _ := exitTestServer(t)
+	h := s.Handler()
+	s.Cfg.Transport = ModeExisting
+	s.Cfg.ExitRouterRPC = "tcp://127.0.0.1:1190"
+	openASwap(t, s)
+
+	_, st := do(t, h, "GET", "/v1/status", "", "")
+	rr := st["routerRestart"].(map[string]any)
+	if rr["can"] != true || rr["blocked"] != nil {
+		t.Fatalf("status %v", rr)
+	}
+	code, out := do(t, h, "POST", "/v1/router/restart", "{}", "")
+	if code != 200 || out["ok"] != true {
+		t.Fatalf("start a stopped service with an open swap: %d %v", code, out)
+	}
+	if f.count() != 1 {
+		t.Fatalf("service restarts %v", f.restarts)
 	}
 }
 
