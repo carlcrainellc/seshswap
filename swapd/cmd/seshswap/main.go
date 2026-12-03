@@ -24,6 +24,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -78,6 +79,8 @@ func main() {
 			os.Exit(code)
 		case "stop":
 			os.Exit(stopRunning(dataDirFromArgs(os.Args[2:])))
+		case "open":
+			os.Exit(openRunning(dataDirFromArgs(os.Args[2:])))
 		case "version", "--version", "-version":
 			fmt.Println("seshswap", version)
 			return
@@ -158,19 +161,38 @@ func run() int {
 	}
 	cfg.DataDir = dir
 	open := !*noBrowser && (cfg.OpenBrowser == nil || *cfg.OpenBrowser)
+	explicit := *listen != "" || cfg.Listen != defaultListen
+	if !explicit {
+		// A copy of ours may have moved to another port last time (see below).
+		if a, ok := ourListen(dir); ok {
+			cfg.Listen = a
+		}
+	}
 	pageURL := "http://" + cfg.Listen + "/"
 
-	// Already running? Open that one instead of starting a second copy.
+	// Already running (as this user)? Open that one instead of starting a second copy.
 	if ln, err := net.Listen("tcp", cfg.Listen); err != nil {
-		if pageUp(pageURL, 2*time.Second) {
+		if ourRunning(dir, cfg.Listen) {
 			fmt.Println("SeshSwap is already running at", pageURL)
 			if open {
-				openBrowser(pageURL)
+				openBrowser(withLaunchSecret(pageURL, dir))
 			}
 			return 0
 		}
-		log.Printf("can't use %s: %v (another program has that port; start with -listen 127.0.0.1:<port>)", cfg.Listen, err)
-		return 1
+		if explicit {
+			log.Printf("can't use %s: %v (another program, or another Windows account, has that port; start with -listen 127.0.0.1:<port>)", cfg.Listen, err)
+			return 1
+		}
+		// Someone else holds the default port: another program, or another Windows
+		// account on this computer running its own wallet. Never open theirs.
+		free, ferr := freeLoopbackPort(7677, 7699)
+		if ferr != nil {
+			log.Printf("can't find a free port: %v", ferr)
+			return 1
+		}
+		log.Printf("%s is in use by another program or account; using %s", cfg.Listen, free)
+		cfg.Listen = free
+		pageURL = "http://" + cfg.Listen + "/"
 	} else {
 		ln.Close()
 	}
@@ -233,11 +255,15 @@ func run() int {
 		if !pageUp(pageURL, 20*time.Second) {
 			return
 		}
+		// The link carries a one-time secret after the #: only this user's
+		// browser can open the wallet page (see internal/wallet/session.go).
+		link := pageURL + "#" + s.LaunchSecret()
 		fmt.Println()
-		fmt.Println("SeshSwap is running: " + pageURL)
+		fmt.Println("SeshSwap is running. Open it with this link (works once; run `seshswap open` for a new one):")
+		fmt.Println("  " + link)
 		fmt.Println("Keep this running while you use the wallet. Ctrl-C (or `seshswap stop`) quits.")
 		if open {
-			openBrowser(pageURL)
+			openBrowser(link)
 		}
 	}()
 	err = s.ListenAndServe(ctx)
@@ -248,6 +274,84 @@ func run() int {
 		return 1
 	}
 	log.Print("stopped")
+	return 0
+}
+
+const defaultListen = "127.0.0.1:7676"
+
+// ourListen: the address a running copy of ours (this user's data directory)
+// is on, from api.json, if its process is still alive.
+func ourListen(dir string) (string, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "api.json"))
+	if err != nil {
+		return "", false
+	}
+	var a struct {
+		Listen string `json:"listen"`
+	}
+	if json.Unmarshal(b, &a) != nil || a.Listen == "" || !ourRunning(dir, a.Listen) {
+		return "", false
+	}
+	return a.Listen, true
+}
+
+// ourRunning: the process in this data directory's seshswap.pid is a live
+// SeshSwap and api.json says it is on listen. Another account's copy has its own
+// data directory, so it never matches.
+func ourRunning(dir, listen string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "seshswap.pid"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 || !pidIsSeshSwap(pid) {
+		return false
+	}
+	a, err := os.ReadFile(filepath.Join(dir, "api.json"))
+	if err != nil {
+		return false
+	}
+	var j struct {
+		Listen string `json:"listen"`
+	}
+	return json.Unmarshal(a, &j) == nil && j.Listen == listen
+}
+
+// withLaunchSecret adds the one-time secret from the data directory to u.
+func withLaunchSecret(u, dir string) string {
+	if sec := wallet.ReadLaunchSecret(dir); sec != "" {
+		return u + "#" + sec
+	}
+	return u
+}
+
+// freeLoopbackPort returns the first free 127.0.0.1 port in [lo, hi].
+func freeLoopbackPort(lo, hi int) (string, error) {
+	for p := lo; p <= hi; p++ {
+		a := "127.0.0.1:" + strconv.Itoa(p)
+		if ln, err := net.Listen("tcp", a); err == nil {
+			ln.Close()
+			return a, nil
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	defer ln.Close()
+	return ln.Addr().String(), nil
+}
+
+// openRunning is `seshswap open`: open the running wallet's page with a fresh link.
+func openRunning(dir string) int {
+	a, ok := ourListen(dir)
+	if !ok {
+		fmt.Println("SeshSwap isn't running. Start it from the Start menu (or run seshswap).")
+		return 1
+	}
+	u := withLaunchSecret("http://"+a+"/", dir)
+	fmt.Println("Opening", "http://"+a+"/")
+	openBrowser(u)
 	return 0
 }
 

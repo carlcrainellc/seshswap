@@ -279,3 +279,5 @@ func consoleTitle(t string) {
 	}
 	_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleTitleW").Call(uintptr(unsafe.Pointer(p)))
 }
+
+func pidIsSeshSwap(pid int) bool { return processIsSeshSwap(pid) }

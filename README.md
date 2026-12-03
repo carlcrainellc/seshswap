@@ -18,7 +18,9 @@ Ubuntu 22.04 or 24.04. Download `seshswap-<version>-linux-x86_64.tar.gz` from
     cd seshswap-*-linux-x86_64
     ./seshswap
 
-Your browser opens the wallet at http://127.0.0.1:7676. Make a wallet, write
+Your browser opens the wallet at http://127.0.0.1:7676 (the link carries a
+one-time key, so only your account can open the page; if the browser doesn't
+open, use the link printed in the terminal, or run `./seshswap open`). Make a wallet, write
 down the 24 words, then press **Get test coins**. Keep the terminal open
 while you use it; Ctrl-C quits.
 

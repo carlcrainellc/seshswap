@@ -74,6 +74,8 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The page is only served to a browser that opens this link (the secret after the # works once).
+	log.Printf("open the wallet with: http://%s/#%s", cfg.Listen, s.LaunchSecret())
 	if err := s.ListenAndServe(ctx); err != nil {
 		log.Fatal(err)
 	}

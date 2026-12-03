@@ -91,6 +91,7 @@ type Server struct {
 	restarting int32 // 1 while the router is being restarted (routerrestart.go)
 
 	token string // per launch; only the wallet page has it (see checkOrigin)
+	sess  sessions
 
 	mu       sync.Mutex
 	vault    *Vault
@@ -142,6 +143,7 @@ func NewServer(cfg Config) *Server {
 		panic(err)
 	}
 	s.token = hex.EncodeToString(tk[:])
+	s.initSessions()
 	s.initPrivate()
 	// The lock hint (api.NotifyLocked) uses the same client, so it also goes
 	// through the bundled router in private mode.
@@ -153,6 +155,7 @@ func NewServer(cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.ui)
+	mux.HandleFunc("/session", s.startSession)
 	mux.HandleFunc("/v1/status", s.wrap(s.status))
 	mux.HandleFunc("/v1/onboard/start", s.wrap(s.onboardStart))
 	mux.HandleFunc("/v1/onboard/confirm", s.wrap(s.onboardConfirm))
@@ -209,6 +212,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.Cfg.Listen)
 	if err != nil {
 		return err
+	}
+	if err := s.WriteLaunchFile(); err != nil {
+		s.logf("launch secret: %v", err)
 	}
 	s.cleanStaleRouter()
 	s.recoverDNS()
@@ -333,6 +339,11 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
 	w.Header().Set("X-Frame-Options", "DENY")
+	if !s.hasSession(r) {
+		// No session cookie: never the token. See session.go.
+		_, _ = w.Write([]byte(signInHTML))
+		return
+	}
 	_, _ = w.Write(bytes.Replace(uiHTML, []byte(`name="wallet-token" content=""`), []byte(`name="wallet-token" content="`+s.token+`"`), 1))
 }
 

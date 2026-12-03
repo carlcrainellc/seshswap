@@ -42,7 +42,9 @@ func unlockedHandler(f *testing.F) (http.Handler, string) {
 	s := NewServer(Config{DataDir: f.TempDir(), Listen: "127.0.0.1:0", XmrNet: keys.Stagenet, Demo: true})
 	h := s.Handler()
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	req0 := httptest.NewRequest("GET", "/", nil)
+	req0.AddCookie(signIn(f, h, s.LaunchSecret()))
+	h.ServeHTTP(w, req0)
 	b := w.Body.String()
 	const k = `name="wallet-token" content="`
 	i := strings.Index(b, k)

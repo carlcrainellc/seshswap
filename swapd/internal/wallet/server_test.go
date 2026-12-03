@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
@@ -21,6 +22,31 @@ func newTestServer(t *testing.T) (*Server, http.Handler) {
 	t.Helper()
 	s := NewServer(Config{DataDir: t.TempDir(), Listen: "127.0.0.1:0", XmrNet: keys.Stagenet, Demo: true})
 	return s, s.Handler()
+}
+
+// testSrv is the server NewServer made last (these tests don't run in parallel).
+var testSrv *Server
+
+func init() { newServerHook = func(s *Server) { testSrv = s } }
+
+// signIn trades the launch secret for the session cookie, the way the page's own
+// script does after the launcher opens it.
+func signIn(t testing.TB, h http.Handler, secret string) *http.Cookie {
+	t.Helper()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/session", strings.NewReader(`{"secret":"`+secret+`"}`))
+	r.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatalf("sign-in: %d %s", w.Code, w.Body.String())
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	t.Fatal("no session cookie")
+	return nil
 }
 
 func do(t *testing.T, h http.Handler, method, path, body string, origin string) (int, map[string]any) {
@@ -58,8 +84,27 @@ const noToken = "none"
 // own script does.
 func pageToken(t *testing.T, h http.Handler) string {
 	t.Helper()
+	tokMu.Lock()
+	defer tokMu.Unlock()
+	if tok, ok := tokCache[testSrv]; ok {
+		return tok
+	}
+	tok := pageTokenFresh(t, h)
+	tokCache[testSrv] = tok
+	return tok
+}
+
+var (
+	tokMu    sync.Mutex
+	tokCache = map[*Server]string{}
+)
+
+func pageTokenFresh(t *testing.T, h http.Handler) string {
+	t.Helper()
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(signIn(t, h, testSrv.LaunchSecret()))
+	h.ServeHTTP(w, req)
 	b := w.Body.String()
 	const k = `name="wallet-token" content="`
 	i := strings.Index(b, k)

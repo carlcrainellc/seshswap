@@ -29,7 +29,8 @@ go build -o bin/wallet ./cmd/wallet
 ./bin/wallet -config /path/to/wallet.json
 ```
 
-Open `http://127.0.0.1:7676`. The process listens on loopback only.
+Open the link the process prints (`http://127.0.0.1:7676/#<one-time key>`). The key works once and lets
+only your account open the page; run `seshswap open` for a fresh link. The process listens on loopback only.
 
 ### Linux download (one file)
 

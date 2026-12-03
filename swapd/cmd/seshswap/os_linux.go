@@ -210,3 +210,9 @@ func check() int {
 }
 
 func consoleTitle(string) {}
+
+// pidIsSeshSwap: pid is running and its program is seshswap*.
+func pidIsSeshSwap(pid int) bool {
+	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	return err == nil && strings.HasPrefix(filepath.Base(exe), "seshswap")
+}
