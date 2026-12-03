@@ -132,6 +132,14 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		fmt.Println("Added SeshSwap to the Start menu.")
 	}
 
+	// Make the router come back by itself after a reboot or a crash.
+	if err := configureAutostart(m); err != nil {
+		fmt.Println("Couldn't set Rusty's service to start automatically:", err)
+		fmt.Println("After a restart you can start it from SeshSwap's Restart router button, or in an admin PowerShell: sc.exe config RustySessionRouter start= delayed-auto")
+	} else {
+		fmt.Println("Rusty's service now starts by itself after Windows starts, and restarts if it stops.")
+	}
+
 	// Start the service now so the wallet finds it; one that was already
 	// running (an earlier install) is fine.
 	if !*noStart {

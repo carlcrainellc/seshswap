@@ -109,6 +109,13 @@ func (s *Server) initPrivate() {
 			// RPC on a private socket + auto-routing (inert until an exit is mapped).
 			Exits: s.exitsEnabled(),
 			Log:   func(f string, a ...any) { s.logf(f, a...) },
+			// On Windows the router is Rusty's service, not a bundled binary.
+			MissingBinary: func() string {
+				if RouterServiceCtl != nil && RouterServiceCtl.Installed() {
+					return msgServiceStopped
+				}
+				return ""
+			},
 		})
 	}
 	if s.ext == nil {
@@ -257,6 +264,10 @@ func (s *Server) curSource() string {
 }
 
 const msgNoExisting = "Couldn't find a working Session Router on this computer. Start yours, or choose Auto or Bundled in Settings."
+
+// msgServiceStopped is what Windows shows when Rusty's service is installed but not answering
+// (after a reboot it used to stay stopped). The page shows the Restart router button next to it.
+const msgServiceStopped = "Session Router (Rusty) is installed on this computer but isn't running, so there's no private connection. Use Restart router (in Settings) to start it, or switch to Direct connection."
 
 const msgExistingNoRoute = "Your Session Router answers .sesh names, but this computer can't reach the address it gives out. If you just unmapped an exit, restart the router and try again."
 

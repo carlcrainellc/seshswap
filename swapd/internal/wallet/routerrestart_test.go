@@ -283,11 +283,14 @@ func TestRestartButtonWiring(t *testing.T) {
 	if strings.Contains(msgExistingNoRoute, "Restart-Service") {
 		t.Fatal("the PowerShell instruction belongs on the page's short fallback line, not in the message")
 	}
+	if !strings.Contains(msgServiceStopped, notRunningMarker) || strings.Contains(msgServiceStopped, "fetch-session-router") {
+		t.Fatalf("the router-stopped message: %q", msgServiceStopped)
+	}
 	html, err := os.ReadFile("web/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{noRouteMarker, "/v1/router/restart", "Restart router", "routerRestart", "restart-router"} {
+	for _, want := range []string{noRouteMarker, notRunningMarker, "/v1/router/restart", "Restart router", "routerRestart", "restart-router"} {
 		if !strings.Contains(string(html), want) {
 			t.Errorf("web/index.html is missing %q", want)
 		}
@@ -306,5 +309,24 @@ func TestRestartRefusedForAnAccountTheServiceDoesNotAllow(t *testing.T) {
 	}
 	if f.count() != 0 {
 		t.Fatal("restarted anyway")
+	}
+}
+
+// On Windows a stopped Rusty service must not produce Linux install instructions.
+func TestStoppedServiceSaysSoNotFetchScript(t *testing.T) {
+	old := RouterServiceCtl
+	RouterServiceCtl = &fakeService{installed: true}
+	defer func() { RouterServiceCtl = old }()
+	s := NewServer(Config{DataDir: t.TempDir(), Listen: "127.0.0.1:0", Transport: ModeBundled, Demo: true,
+		SessionRouter: &RouterConfig{Binary: "/no/such/session-router"}})
+	_, err := s.router.Ensure(context.Background())
+	if err == nil || !strings.Contains(err.Error(), notRunningMarker) || strings.Contains(err.Error(), "fetch-session-router") {
+		t.Fatalf("got %v", err)
+	}
+	RouterServiceCtl = nil
+	s2 := NewServer(Config{DataDir: t.TempDir(), Listen: "127.0.0.1:0", Transport: ModeBundled, Demo: true,
+		SessionRouter: &RouterConfig{Binary: "/no/such/session-router"}})
+	if _, err := s2.router.Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), "fetch-session-router") {
+		t.Fatalf("without the service the old text should stay: %v", err)
 	}
 }

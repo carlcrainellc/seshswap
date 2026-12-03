@@ -510,7 +510,7 @@ function quotesBox(q) {
     <td>${m.bondEth ? esc(m.bondEth)+" ETH" : "—"}<div class="a">up to ${m.maxEth ? esc(m.maxEth)+" ETH" : "—"}</div></td>
     <td>${m.ok ? esc(m.xmr)+" XMR" : "—"}${m.ok && m.offBps ? `<div class="a">${(m.offBps/100).toFixed(1)}% from feed</div>` : ""}</td>
     <td class="why">${m.best ? "Best quote" : m.ok ? "OK" : esc(m.reason||"")}<div class="a">${(m.ms/1000).toFixed(1)} s</div></td></tr>`).join("");
-  const noRoute = qs.some(m => !m.ok && String(m.reason||"").includes(NO_ROUTE_WORDS));
+  const noRoute = qs.some(m => !m.ok && needsRouterFix(m.reason));
   return `<div><label>Makers asked</label>${noRoute ? routerRestartBox(true) : ""}<table class="q" data-testid="maker-quotes"><thead><tr><th>Maker</th><th>Bond</th><th>Quote</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     ${q.fallback ? `<div class="a">No bonded maker gave a usable quote, so this one is from your configured maker.</div>` : ""}
     <div class="a">Each maker has put up a bond on-chain. A maker's largest swap is limited by its bond, and its price must be close to the price feed.</div></div>`;
@@ -727,6 +727,8 @@ function settings() {
 // "restart-router" is the act name; the button is shown inline with the "can't reach the address" error
 // (its words are matched here and checked against the server's message by a test) and in Settings.
 const NO_ROUTE_WORDS = "can't reach the address it gives out";
+const NOT_RUNNING_WORDS = "isn't running, so there's no private connection";
+const needsRouterFix = (m) => String(m||"").includes(NO_ROUTE_WORDS) || String(m||"").includes(NOT_RUNNING_WORDS);
 function routerRestartBox(inline) {
   const rr = (state.status || {}).routerRestart;
   if (!rr || !rr.kind) return "";
@@ -742,7 +744,7 @@ function routerRestartBox(inline) {
 }
 function err(){
   if (!state.err) return "";
-  const fix = String(state.err).includes(NO_ROUTE_WORDS) ? routerRestartBox(true) : "";
+  const fix = needsRouterFix(state.err) ? routerRestartBox(true) : "";
   return `<div class="err" data-testid="error">${esc(state.err)}</div>${fix}`;
 }
 

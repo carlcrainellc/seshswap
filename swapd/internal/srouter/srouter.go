@@ -56,6 +56,10 @@ type Options struct {
 	// socket in the launch dir, and auto-routing (the patched router only
 	// installs routes while an exit is mapped). Off = the wallet-sr defaults.
 	Exits bool
+	// MissingBinary, if set, is asked when there is no bundled router binary to
+	// start. A non-empty answer replaces the "run scripts/fetch-session-router.sh"
+	// text, which is wrong on Windows, where the router is a separate service.
+	MissingBinary func() string
 	// ArgsPrefix and Env are for tests (a fake router); production leaves them empty.
 	ArgsPrefix []string
 	Env        []string
@@ -232,6 +236,11 @@ func (r *Router) Ensure(ctx context.Context) (string, error) {
 }
 
 func (r *Router) launch(ctx context.Context) (string, error) {
+	if r.opt.MissingBinary != nil && (r.opt.Binary == "" || !fileThere(r.opt.Binary)) {
+		if m := r.opt.MissingBinary(); m != "" {
+			return "", &UserError{Msg: m}
+		}
+	}
 	if r.opt.Binary == "" {
 		return "", &UserError{Msg: "Session Router isn't set up for this wallet. Run scripts/fetch-session-router.sh, or switch to Direct connection in Settings."}
 	}
@@ -604,3 +613,5 @@ func (l *limitedBuf) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+func fileThere(p string) bool { _, err := os.Stat(p); return err == nil }

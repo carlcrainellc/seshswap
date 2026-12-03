@@ -50,6 +50,8 @@ const (
 	// noRouteMarker is the part of msgExistingNoRoute the page looks for to show the button
 	// next to that error. A test keeps the two in step.
 	noRouteMarker = "can't reach the address it gives out"
+	// notRunningMarker is the same for msgServiceStopped.
+	notRunningMarker = "isn't running, so there's no private connection"
 )
 
 // Router kinds in /v1/status "routerRestart".kind.
