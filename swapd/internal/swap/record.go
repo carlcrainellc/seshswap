@@ -134,15 +134,16 @@ type Record struct {
 	Pending  *PendingTx `json:"pending,omitempty"`
 
 	// relayed claim bookkeeping (maker)
-	Approved     bool   `json:"approved"`
-	RelayTries   int    `json:"relayTries"`
-	IntentTries  int    `json:"intentTries,omitempty"`
-	IntentAt     uint64 `json:"intentAt,omitempty"`   // chain time the claim/cancel intent was sent
-	CancelFrom   uint64 `json:"cancelFrom,omitempty"` // taker: chain time an early cancel becomes possible (end of the lock-in)
-	AckSent      bool   `json:"ackSent,omitempty"`
-	RelaySentAt  uint64 `json:"relaySentAt"` // chain time of the last relay submission
-	ClaimTxHash  string `json:"claimTxHash,omitempty"`
-	RefundTxHash string `json:"refundTxHash,omitempty"`
+	Approved     bool     `json:"approved"`
+	RelayTries   int      `json:"relayTries"`
+	RelayFeeAsk  *big.Int `json:"relayFeeAsk,omitempty"` // fee a relayer asked for (see raiseFeeFor)
+	IntentTries  int      `json:"intentTries,omitempty"`
+	IntentAt     uint64   `json:"intentAt,omitempty"`   // chain time the claim/cancel intent was sent
+	CancelFrom   uint64   `json:"cancelFrom,omitempty"` // taker: chain time an early cancel becomes possible (end of the lock-in)
+	AckSent      bool     `json:"ackSent,omitempty"`
+	RelaySentAt  uint64   `json:"relaySentAt"` // chain time of the last relay submission
+	ClaimTxHash  string   `json:"claimTxHash,omitempty"`
+	RefundTxHash string   `json:"refundTxHash,omitempty"`
 
 	// monero
 	XmrLock       *xmr.Prepared  `json:"xmrLock,omitempty"`

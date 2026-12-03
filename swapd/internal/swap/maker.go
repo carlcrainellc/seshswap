@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/carlcrainellc/seshswap/swapd/internal/exitpay"
 	"math/big"
+	"regexp"
 	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
@@ -399,6 +400,12 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 		e.logf(r, "relay fee %s is not below locked value %s; self-relaying with fee 0", fee, r.Swap.Value)
 		fee = big.NewInt(0)
 	}
+	// A relayer that says "fee too low: need >= N" (the Arbitrum data charge was high) gets
+	// that much plus 10%, as long as it is under half the locked value; otherwise we
+	// self-relay as before. See raiseFeeFor.
+	if ask := r.RelayFeeAsk; feeOK && ask != nil && ask.Cmp(fee) > 0 {
+		fee = new(big.Int).Set(ask)
+	}
 	if feeOK && len(e.Relayers) > 0 && (r.RelayTries < 2*len(e.Relayers) || e.EthKey == nil) {
 		url := e.Relayers[r.RelayTries%len(e.Relayers)]
 		r.RelayTries++
@@ -408,6 +415,10 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 		r.Phase = MClaiming
 		if err != nil {
 			e.logf(r, "relayer %s refused: %v", url, err)
+			if ask := raiseFeeFor(err, fee, r.Swap.Value, r.Swap.Asset.IsZero()); ask != nil {
+				r.RelayFeeAsk = ask
+				e.logf(r, "will offer the relayer %s next time (it asked for more)", ask)
+			}
 			r.RelaySentAt = 0 // try the next one on the next step (then self-relay)
 			return nil
 		}
@@ -495,4 +506,29 @@ func (e *Engine) SettleExitPay(ctx context.Context, id string) error {
 func lateAck(state *eth.State, now uint64) bool {
 	cf := state.CancelFrom()
 	return cf != 0 && now >= cf
+}
+
+var needRE = regexp.MustCompile(`fee too low: need >= ([0-9]+) wei`)
+
+// raiseFeeFor reads a relayer's "fee too low: need >= N wei" refusal and returns the fee
+// to offer instead: N plus 10%. It returns nil (self-relay instead) when the asset isn't
+// the native coin, the ask is no higher than what we offered, or it is half the locked value
+// or more, since the maker would then give away most of the swap to save its own gas.
+func raiseFeeFor(err error, offered, value *big.Int, native bool) *big.Int {
+	if err == nil || !native || value == nil {
+		return nil
+	}
+	m := needRE.FindStringSubmatch(err.Error())
+	if m == nil {
+		return nil
+	}
+	need, ok := new(big.Int).SetString(m[1], 10)
+	if !ok || need.Cmp(offered) <= 0 {
+		return nil
+	}
+	ask := new(big.Int).Div(new(big.Int).Mul(need, big.NewInt(11)), big.NewInt(10))
+	if new(big.Int).Mul(ask, big.NewInt(2)).Cmp(value) >= 0 {
+		return nil
+	}
+	return ask
 }

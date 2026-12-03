@@ -2,6 +2,7 @@ package swap
 
 import (
 	"encoding/json"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -166,5 +167,26 @@ func TestClaimFeeFallbackWhenAboveValue(t *testing.T) {
 	}
 	if repaired.Cmp(fiveUSDC) >= 0 {
 		t.Fatal("fee 0 must be below the 5 USDC lock")
+	}
+}
+
+func TestRaiseFeeFollowsRelayerMinimum(t *testing.T) {
+	value := big.NewInt(300_000_000_000_000)  // 0.0003 ETH
+	offered := big.NewInt(20_000_000_000_000) // our usual fee
+	refusal := errors.New("relayer refused: fee too low: need >= 87278480000000 wei")
+	got := raiseFeeFor(refusal, offered, value, true)
+	if got == nil || got.String() != "96006328000000" {
+		t.Fatalf("got %v, want need + 10%%", got)
+	}
+	// asked for half the swap or more: self-relay instead
+	if raiseFeeFor(errors.New("fee too low: need >= 150000000000000 wei"), offered, value, true) != nil {
+		t.Fatal("must not give away half the swap")
+	}
+	// not the native coin, already offering enough, unrelated error, no error
+	if raiseFeeFor(refusal, offered, value, false) != nil ||
+		raiseFeeFor(refusal, big.NewInt(90_000_000_000_000), value, true) != nil ||
+		raiseFeeFor(errors.New("connection refused"), offered, value, true) != nil ||
+		raiseFeeFor(nil, offered, value, true) != nil {
+		t.Fatal("unexpected raise")
 	}
 }
