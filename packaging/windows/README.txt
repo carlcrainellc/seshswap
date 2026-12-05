@@ -1,4 +1,4 @@
-SeshSwap @VERSION@ (testnet) for Windows x64
+SeshSwap Testnet @VERSION@ for Windows x64 (test coins only)
 
 Swap test ETH or test USDC for stagenet XMR, and rent Session Router exits by
 the hour. Testnet only: Arbitrum Sepolia and Monero stagenet. Not audited.
@@ -6,7 +6,7 @@ Don't use it with real money.
 
 Easiest: run SeshSwap-setup.exe. It installs Rusty (the Session Router
 service) if it isn't there yet, keeping any key you already have, then this
-wallet, with a Start menu entry.
+wallet, with a "SeshSwap Testnet" Start menu entry.
 
 This zip on its own
 1. Install Rusty first (the rusty-setup-*.exe asset on the latest release at

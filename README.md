@@ -43,9 +43,11 @@ Your wallet lives in `~/.seshswap`.
 Download `SeshSwap-setup-<version>.exe` from
 [Releases](https://github.com/carlcrainellc/seshswap/releases) and run it. It
 installs Rusty (the Session Router service, in `C:\Rusty`) if it isn't there,
-then the wallet in `C:\Program Files\SeshSwap`, and adds a Start menu entry.
+then the wallet in `C:\Program Files\SeshSwap`, and adds a **SeshSwap Testnet**
+Start menu entry. It checks free disk space first, and asks before it closes a
+wallet that has a swap open.
 Windows asks for administrator approval, and warns that the publisher is
-unknown because the installer is not code-signed yet. Open **SeshSwap** from
+unknown because the installer is not code-signed yet. Open **SeshSwap Testnet** from
 the Start menu and keep its window open while you use it. Your wallet lives in
 `%LOCALAPPDATA%\SeshSwap`. To remove it, run `SeshSwap-setup.exe -uninstall`
 (it keeps Rusty and your wallet files).

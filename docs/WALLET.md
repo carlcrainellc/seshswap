@@ -41,7 +41,11 @@ monero-wallet-rpc v0.18.5.4 (checked against binaryFate's signed hashes) and
 the bundled Session Router with its own libraries, glibc included, so it runs
 on Ubuntu 22.04 and 24.04. `seshswap` starts monero-wallet-rpc on 127.0.0.1
 with a random login for each launch, picks the first public stagenet node
-that answers, opens the browser and stops everything on exit.
+that answers, opens the browser and stops everything on exit. The wallet and
+the swap engine reach that node through a small switch on 127.0.0.1: it checks
+the node every 20 seconds and moves to the next healthy node on the list
+(`xmrDaemons` in config.json) when one stops answering; `/v1/status` reports
+it as `moneroNode`, and the page shows a banner when no node answers.
 `seshswap setup-router` is the one sudo step (setcap on the router).
 `~/.seshswap/config.json` overrides any setting; see
 `packaging/linux/config.example.json`.

@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.1.9 (release candidate; not released yet)
+
+- The app is now called SeshSwap Testnet: window title, Start menu entry
+  (setup removes the old `SeshSwap` entry), a testnet strip at the top of
+  every screen, and a violet accent. The program folder and the wallet data in
+  `%LOCALAPPDATA%\SeshSwap` keep their names, so installing over 0.1.8 keeps
+  the same wallet and seed. A mainnet build will be a separate program.
+- Monero node failover. The wallet used to pick a stagenet node once at start
+  and keep it even when it stopped answering. Now it checks the node every 20
+  seconds and moves to the next healthy one on its list after two failures (or
+  as soon as a request fails). When none answers, the page says so plainly
+  and keeps trying. `node.sethforprivacy.com:38089` joins the default list.
+- Setup asks before it closes a wallet that has a swap open (with `-quiet` it
+  leaves the wallet running and stops), and checks free disk space before it
+  changes anything. If Rusty's update fails, setup starts its service again.
+- A swap row no longer shows more Monero confirmations than it needs (it once
+  read "14/10"), and a swap whose "ready" step is already mined stays ready
+  even if a Monero node lags behind.
+- The testnet faucet gives 5 test USDC per claim (with 0.0005 test ETH and
+  0.02 stagenet XMR), once a day per address.
 
 - Another account on the same computer can no longer read the wallet page's
   API token. The page is served only to a browser that opens SeshSwap's own
@@ -30,11 +49,12 @@
   small Windows machine).
 - `SeshSwap-setup.exe` pins Rusty v0.1.2 (a published release, checked by
   SHA-256) instead of needing a local file.
-- Restart router: if the Session Router answers but this computer can't: if the Session Router answers but this computer can't
+- Restart router: if the Session Router answers but this computer can't
   reach the address it gives out, the wallet shows a Restart router button
   in the error (and in Settings). It restarts the Rusty service (or the
-  router the wallet started itself). It is off while a swap is open, and it
-  can't restart a router you run yourself. The wallet no longer tells you to
+  router the wallet started itself). It is off while a swap is open
+  (unless the router service is stopped, for example after a reboot, when
+  starting it can only help), and it can't restart a router you run yourself. The wallet no longer tells you to
   open PowerShell.
 
 ## 0.1.8 — 23 November 2026
