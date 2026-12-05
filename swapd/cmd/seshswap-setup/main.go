@@ -52,6 +52,14 @@ var (
 
 const serviceName = "RustySessionRouter"
 
+// The Start menu entry. The program folder (Program Files\SeshSwap) and the wallet
+// data (%LOCALAPPDATA%\SeshSwap) keep their names, so installing over 0.1.8 keeps the
+// same wallet and seed.
+const (
+	shortcutName    = "SeshSwap Testnet.lnk"
+	oldShortcutName = "SeshSwap.lnk"
+)
+
 func main() {
 	quiet, err := run()
 	if err != nil {
@@ -73,8 +81,8 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 	q := flag.Bool("quiet", false, "no questions, no 'Press Enter'")
 	uninstall := flag.Bool("uninstall", false, "remove the SeshSwap program and its Start menu entry (keeps Rusty and your wallet data)")
 	flag.Parse()
-	fmt.Printf("SeshSwap setup %s (testnet only; not audited)\n\n", version)
-	if t, err := windows.UTF16PtrFromString("SeshSwap setup " + version); err == nil {
+	fmt.Printf("SeshSwap Testnet setup %s (test coins only; not audited)\n\n", version)
+	if t, err := windows.UTF16PtrFromString("SeshSwap Testnet setup " + version); err == nil {
 		_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleTitleW").Call(uintptr(unsafe.Pointer(t)))
 	}
 	if !elevated() {
@@ -85,7 +93,16 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		return true, nil // the elevated copy carries on in its own window
 	}
 	if *uninstall {
+		if err := confirmCloseWithOpenSwap(*dir, *q); err != nil {
+			return *q, err
+		}
 		return *q, doUninstall(*dir)
+	}
+	if err := checkFreeSpace(*dir, *rustyDir); err != nil {
+		return *q, err
+	}
+	if err := confirmCloseWithOpenSwap(*dir, *q); err != nil {
+		return *q, err
 	}
 	if err := stopRunningWallet(*dir); err != nil {
 		return *q, err
@@ -105,6 +122,10 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		fmt.Printf("Rusty is already installed (%s). Updating it to %s; its key stays.\n", at, rustyVersion)
 		rusty = at
 		if err := installRusty(rusty); err != nil {
+			// rusty-setup stopped the service for its update; don't leave it stopped.
+			if !*noStart {
+				_ = startService(m)
+			}
 			return *q, err
 		}
 	} else if err := installRusty(rusty); err != nil {
@@ -125,11 +146,13 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 	}
 	fmt.Printf("Unpacked %d files.\n", n)
 	exe := filepath.Join(*dir, "seshswap.exe")
-	lnk := filepath.Join(startMenuDir(), "SeshSwap.lnk")
+	lnk := filepath.Join(startMenuDir(), shortcutName)
 	if err := makeShortcut(lnk, exe, *dir); err != nil {
 		fmt.Println("Couldn't add the Start menu entry:", err)
 	} else {
-		fmt.Println("Added SeshSwap to the Start menu.")
+		// 0.1.8 and older called it SeshSwap.lnk; one entry is enough.
+		_ = os.Remove(filepath.Join(startMenuDir(), oldShortcutName))
+		fmt.Println("Added SeshSwap Testnet to the Start menu.")
 	}
 
 	// Make the router come back by itself after a reboot or a crash.
@@ -154,7 +177,7 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		fmt.Println("\nThis PC's .sesh address (exit time is bought for it; give it to an exit operator to be allowed in):")
 		fmt.Println("  " + a)
 	}
-	fmt.Println("\nDone. Open SeshSwap from the Start menu. Your browser shows the wallet;")
+	fmt.Println("\nDone. Open SeshSwap Testnet from the Start menu. Your browser shows the wallet;")
 	fmt.Println("keep the SeshSwap window open while you use it.")
 	return *q, nil
 }
@@ -290,7 +313,7 @@ func startMenuDir() string {
 // makeShortcut makes a .lnk with PowerShell's WScript.Shell (no COM in Go).
 func makeShortcut(lnk, target, workDir string) error {
 	// The paths (Program Files, ProgramData) have no single quotes to escape.
-	ps := fmt.Sprintf(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath='%s'; $s.WorkingDirectory='%s'; $s.Description='SeshSwap wallet (testnet)'; $s.Save()`,
+	ps := fmt.Sprintf(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%s'); $s.TargetPath='%s'; $s.WorkingDirectory='%s'; $s.Description='SeshSwap Testnet wallet (test coins only)'; $s.Save()`,
 		lnk, target, workDir)
 	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", ps).CombinedOutput()
 	if err != nil {
@@ -345,7 +368,8 @@ func doUninstall(dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(startMenuDir(), "SeshSwap.lnk"))
+	_ = os.Remove(filepath.Join(startMenuDir(), shortcutName))
+	_ = os.Remove(filepath.Join(startMenuDir(), oldShortcutName))
 	fmt.Println("Removed SeshSwap from", dir, "and the Start menu.")
 	fmt.Println("Kept: Rusty (remove it with rusty-service.exe uninstall in its folder) and your wallet in %LOCALAPPDATA%\\SeshSwap.")
 	return nil

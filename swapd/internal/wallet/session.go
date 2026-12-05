@@ -149,9 +149,9 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request) {
 // signInHTML is what "/" serves to a browser without a session. It holds no token.
 const signInHTML = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SeshSwap</title>
+<title>SeshSwap Testnet</title>
 <style>body{font:16px system-ui,sans-serif;background:#0B0F14;color:#E6EDF3;max-width:34em;margin:4em auto;padding:0 1em;line-height:1.5}code{background:#19222C;padding:.1em .4em;border-radius:4px}</style></head>
-<body><h1>SeshSwap</h1><p id="m">Opening your wallet…</p>
+<body><h1>SeshSwap Testnet</h1><p id="m">Opening your wallet…</p>
 <script>
 (async function () {
   var m = document.getElementById("m");

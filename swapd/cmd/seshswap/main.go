@@ -48,6 +48,7 @@ var defaultDaemons = []string{
 	"http://node3.monerodevs.org:38089",
 	"http://stagenet.xmr-tw.org:38081",
 	"http://xmr-lux.boldsuck.org:38081",
+	"http://node.sethforprivacy.com:38089",
 }
 
 // stagenetFloor is a restore height used only when no node answers at first
@@ -220,6 +221,7 @@ func run() int {
 			daemons = defaultDaemons
 		}
 		d, err := pickDaemon(ctx, daemons, string(cfg.XmrNet))
+		firstOK := err == nil
 		if err != nil {
 			log.Printf("Monero: %v; trying %s anyway (XMR balance stays empty until a node answers)", err, daemons[0])
 			d = daemons[0]
@@ -228,6 +230,15 @@ func run() int {
 			}
 		} else {
 			log.Printf("Monero %s node: %s", cfg.XmrNet, d)
+		}
+		// The wallet and the engine talk to a local switch that moves to the next
+		// healthy node when this one stops answering (see xmrnodes.go).
+		ns := newNodeSwitch(daemons, string(cfg.XmrNet), d, firstOK)
+		if purl, perr := ns.start(ctx); perr != nil {
+			log.Printf("Monero node switch: %v (using %s directly)", perr, d)
+		} else {
+			d = purl
+			wallet.MoneroNodeStatus = ns.Info
 		}
 		cfg.XmrDaemonRPC = d
 		mon, err = startMonero(ctx, bin, dir, d, string(cfg.XmrNet), cfg.MoneroLogLevel)
@@ -242,7 +253,7 @@ func run() int {
 	cfg.ApplyChain()
 	log.Printf("SeshSwap %s, %s (chain id %d)", version, cfg.ChainLabel, cfg.ChainID)
 	cfg.AppVersion = version
-	consoleTitle("SeshSwap " + version)
+	consoleTitle("SeshSwap Testnet " + version)
 	s := wallet.NewServer(cfg.Config)
 	if err := wallet.WriteAPIFile(cfg.DataDir, cfg.Listen); err != nil {
 		log.Print(err)
@@ -250,6 +261,9 @@ func run() int {
 	pidFile := filepath.Join(dir, "seshswap.pid")
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
 	defer os.Remove(pidFile)
+	openFile := filepath.Join(dir, openSwapsFile)
+	go markOpenSwaps(ctx, openFile, s.OpenSwaps, 5*time.Second)
+	defer os.Remove(openFile)
 
 	go func() {
 		if !pageUp(pageURL, 20*time.Second) {

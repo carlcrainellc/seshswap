@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="wallet-token" content="">
-<title>SeshSwap</title>
+<title>SeshSwap Testnet</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' width='64' height='64'%3E%3Crect width='64' height='64' rx='15' fill='%230E1620'/%3E%3Cg fill='none' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M32 32h7a7 7 0 0 1 0 14H18M24 40l-6 6 6 6' stroke='%23A3B1FF'/%3E%3Cpath d='M46 18H25a7 7 0 0 0 0 14h7M40 12l6 6-6 6' stroke='%2346D3B0'/%3E%3C/g%3E%3C/svg%3E">
 <style>
   :root {
@@ -17,9 +17,11 @@
     --line: #26313D;
     --text: #E6EDF3;
     --muted: #8A98A8;
-    --accent: #46D3B0;
-    --accent-ink: #05261E;
-    --accent-dim: #164A3E;
+    /* Testnet build: violet accent, so it never looks like the (future, separate)
+       mainnet app. */
+    --accent: #B79CFF;
+    --accent-ink: #1C0B45;
+    --accent-dim: #3A2A6B;
     --accent2: #A3B1FF;
     --warn: #F0C14B;
     --warn-ink: #2A1E00;
@@ -40,9 +42,9 @@
       --line: #D9E0E6;
       --text: #0E1620;
       --muted: #566474;
-      --accent: #0B8A6F;
+      --accent: #6B3FD4;
       --accent-ink: #FFFFFF;
-      --accent-dim: #BFE9DD;
+      --accent-dim: #DCCFFF;
       --accent2: #5A6BE0;
       --warn: #8A5A00;
       --warn-ink: #FFFFFF;
@@ -80,6 +82,8 @@
   .conn.error { color: var(--danger); }
   .conn small { display: block; color: var(--muted); margin-top: 2px; }
   .main { flex: 1; padding: 36px 44px; max-width: 880px; }
+  .testnet-strip { position: sticky; top: 0; z-index: 50; background: var(--accent); color: var(--accent-ink);
+    text-align: center; font-size: 13px; font-weight: 600; letter-spacing: .02em; padding: 5px 12px; }
   .banner { background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn);
     padding: 10px 14px; border-radius: 10px; margin-bottom: 20px; font-size: 14px; }
   .banner a, .banner button.link { color: var(--warn); }
@@ -160,6 +164,7 @@
 </style>
 </head>
 <body>
+<div class="testnet-strip" data-testid="testnet-strip">SeshSwap Testnet · test coins only, no real value · not audited</div>
 <div id="app"></div>
 <script>
 const $ = (s, el=document) => el.querySelector(s);
@@ -191,13 +196,20 @@ function connLine(st) {
   return `<div class="conn ${cls}"><i></i><div>${esc(c.label)}${extra}${detail}</div></div>`;
 }
 
+// Shown when none of the Monero nodes on the wallet's list answers (it keeps trying).
+function xmrNodeBanner(st) {
+  const m = st && st.moneroNode;
+  if (!m || m.ok) return "";
+  return `<div class="banner" data-testid="xmr-node-banner">${esc(m.detail || "Can't reach a Monero node right now. Retrying.")}</div>`;
+}
+
 function shell(main, {nav}={}) {
   const st = state.status || {};
   const unlocked = st.state === "unlocked";
   const navItem = (id, label) => `<button class="navbtn ${nav===id?"on":""}" data-go="${id}">${label}</button>`;
   return `
   ${unlocked ? `<aside class="sidebar">
-    <div class="brand">${MARK} SeshSwap</div>
+    <div class="brand">${MARK} SeshSwap <span class="tag">Testnet</span></div>
     ${navItem("home","Balances")}
     ${navItem("swap","Swap")}
     ${navItem("send","Send")}
@@ -213,6 +225,7 @@ function shell(main, {nav}={}) {
     </div>
   </aside>` : ""}
   <main class="main">
+    <div id="xmrnode">${xmrNodeBanner(st)}</div>
     ${st.pending && nav!=="confirm-satchel" ? `<div class="banner" data-testid="pending-banner">A Satchel-style page asked for a trade.
       <button class="btn ghost" data-go="confirm-satchel" style="margin-left:8px">Review it</button></div>` : ""}
     ${st.openId && nav!=="progress" ? `<div class="banner" data-testid="open-banner">A trade is still in progress.
@@ -1176,8 +1189,11 @@ setInterval(async () => {
     const st = await api("/v1/status");
     state.status.connection = st.connection;
     state.status.routerRestart = st.routerRestart;
+    state.status.moneroNode = st.moneroNode;
     const el = document.getElementById("conn");
     if (el) el.innerHTML = connLine(st);
+    const xn = document.getElementById("xmrnode");
+    if (xn) xn.innerHTML = xmrNodeBanner(st);
   } catch(e) {}
 }, 1500);
 

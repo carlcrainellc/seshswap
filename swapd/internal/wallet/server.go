@@ -347,6 +347,24 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(bytes.Replace(uiHTML, []byte(`name="wallet-token" content=""`), []byte(`name="wallet-token" content="`+s.token+`"`), 1))
 }
 
+// OpenSwaps is how many swaps of the unlocked wallet aren't finished (0 when locked).
+// The launcher writes it to <data>/open-swaps so setup can ask before closing the
+// wallet in the middle of one.
+func (s *Server) OpenSwaps() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vault == nil || s.eng == nil {
+		return 0
+	}
+	n := 0
+	for _, id := range s.eng.IDs() {
+		if ph, _, _ := s.eng.Get(id); !ph.Terminal() {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -386,6 +404,9 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		st["pending"] = s.proposal
 	}
 	st["exitsEnabled"] = s.exitsEnabled()
+	if MoneroNodeStatus != nil {
+		st["moneroNode"] = MoneroNodeStatus()
+	}
 	st["routerRestart"] = s.routerRestartFor(s.mode(), s.openCount())
 	if s.reg.assets != nil {
 		st["swapAssets"] = s.reg.assets
