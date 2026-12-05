@@ -77,7 +77,7 @@ func checkFreeSpace(walletDir, rustyDir string) error {
 			continue
 		}
 		if have < n {
-			return fmt.Errorf("not enough free space on %s: setup needs about %d MB and %d MB are free. Nothing was changed. Free some space and run setup again", vol, (n+(1<<20)-1)>>20, have>>20)
+			return fmt.Errorf("not enough free space on drive %s setup needs about %d MB and %d MB are free. Nothing was changed. Free some space and run setup again", vol, (n+(1<<20)-1)>>20, have>>20)
 		}
 	}
 	return nil
@@ -104,7 +104,10 @@ func openSwapCount() int {
 	return n
 }
 
-var errOpenSwapKept = errors.New("left SeshSwap running because a swap is open. Nothing was changed. Run setup again when the swap is done (or answer y to close it anyway)")
+var (
+	errOpenSwapKept      = errors.New("left SeshSwap running because a swap is open. Nothing was changed. Run setup again when the swap is done (or answer y to close it anyway)")
+	errOpenSwapKeptQuiet = errors.New("left SeshSwap running because a swap is open. Nothing was changed. Run setup again when the swap is done, or run it without -quiet and answer y to close the wallet anyway")
+)
 
 // confirmCloseWithOpenSwap asks before closing a wallet in the middle of a swap.
 // With -quiet there is nobody to ask, so setup leaves it running and stops.
@@ -125,7 +128,7 @@ func confirmCloseWithOpenSwap(dir string, quiet bool) error {
 	fmt.Println("but it can't take its next step while the wallet is closed. If it waits past its")
 	fmt.Println("deadline, the refund path is used instead.")
 	if quiet {
-		return errOpenSwapKept
+		return errOpenSwapKeptQuiet
 	}
 	fmt.Print("Close SeshSwap and update now? [y/N] ")
 	ans, _ := bufio.NewReader(os.Stdin).ReadString('\n')
