@@ -97,6 +97,11 @@ func TestPlainStatusWaitingConfs(t *testing.T) {
 	if v.Status != "Waiting for Monero confirmations (7/10)." {
 		t.Fatalf("mid-wait: %q", v.Status)
 	}
+	r.XmrSeenConfs = 14 // never "14/10"
+	v = PublicView(r, time.Unix(1699990000, 0))
+	if v.Status != "Monero confirmations are in (10/10). Checking the XMR and marking the swap ready." {
+		t.Fatalf("past the target: %q", v.Status)
+	}
 }
 
 func TestPublicViewClaimAndRefundTx(t *testing.T) {

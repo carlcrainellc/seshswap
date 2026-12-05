@@ -164,7 +164,7 @@ func (e *Engine) stepTaker(ctx context.Context, r *Record, head *eth.Head) error
 			}
 			return e.refund(ctx, r, now, 0)
 		}
-		if state.Stage == eth.StatusReady || now >= s.T1 {
+		if state.Stage == eth.StatusReady || now >= s.T1 || r.ReadyMined {
 			return nil // claimer's window; wait for its intent or for t2 to be final
 		}
 		cancelDue := now+2*e.Policy.Margin >= s.T1 && cancelAllowed(state, now)
@@ -197,7 +197,14 @@ func (e *Engine) stepTaker(ctx context.Context, r *Record, head *eth.Head) error
 		}
 	case TReadying:
 		if r.Pending == nil && r.Phase == TReadying {
-			r.Phase = TLocked // setReady reverted (too late?) — fall back to waiting
+			if r.ReadyMined {
+				// Our setReady was mined with status OK, so the swap is READY on chain even if
+				// the node we asked just now is behind. Don't fall back to "waiting for
+				// confirmations" (the 1 Dec 2026 smoke test showed "14/10" for half an hour).
+				r.Phase = TReady
+			} else {
+				r.Phase = TLocked // setReady reverted (too late?) — fall back to waiting
+			}
 		}
 	case TRefunding:
 		if r.Pending == nil {

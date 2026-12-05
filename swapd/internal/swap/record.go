@@ -153,6 +153,7 @@ type Record struct {
 	XmrLockHeight uint64         `json:"xmrLockHeight,omitempty"` // Monero height of the lock tx (for "spendable at")
 	SweepHeight   uint64         `json:"sweepHeight,omitempty"`
 	XmrSeenConfs  uint64         `json:"xmrSeenConfs,omitempty"` // taker: confirmations so far on the incoming XMR lock
+	ReadyMined    bool           `json:"readyMined,omitempty"`   // taker: our setReady was mined with status OK
 	XmrSeenTx     string         `json:"xmrSeenTx,omitempty"`    // taker: that lock's tx id (public)
 
 	// SeshRegistry link (maker listed in the registry); nil = unlisted maker

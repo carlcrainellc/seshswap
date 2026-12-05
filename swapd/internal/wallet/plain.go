@@ -144,7 +144,13 @@ func plainStatus(r swap.Record, now time.Time) (status, refund string, refundAt,
 			need = swap.XmrConfFloor
 		}
 		if r.XmrSeenTx != "" || r.XmrSeenConfs > 0 || r.XmrLockHeight > 0 {
-			status = fmt.Sprintf("Waiting for Monero confirmations (%d/%d).", r.XmrSeenConfs, need)
+			if r.XmrSeenConfs >= uint64(need) {
+				// Never show more than the target ("14/10"): the count is done; what is
+				// left is checking the XMR in the wallet and marking the swap ready.
+				status = fmt.Sprintf("Monero confirmations are in (%d/%d). Checking the XMR and marking the swap ready.", need, need)
+			} else {
+				status = fmt.Sprintf("Waiting for Monero confirmations (%d/%d).", r.XmrSeenConfs, need)
+			}
 		}
 		if r.LockMismatch != "" {
 			status = fmt.Sprintf("The lock did not match what was agreed. Your %s will be refunded; we will not mark this ready.", assetWord(r))

@@ -604,6 +604,9 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 		return true, nil
 	}
 	e.logf(r, "%s mined in block %d (gas %d)", p.Kind, rc.Block(), rc.Gas())
+	if p.Kind == "setReady" {
+		r.ReadyMined = true
+	}
 	if p.Kind == "lock" {
 		for _, l := range rc.Logs {
 			if l.Address == e.K.Addr && len(l.Topics) == 2 && l.Topics[0] == eth.Hash(eth.TopicLocked) {
