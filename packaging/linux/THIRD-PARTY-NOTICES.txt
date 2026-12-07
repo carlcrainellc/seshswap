@@ -8,7 +8,7 @@ session-router/  Session Router @SR_VERSION@
   Session Router and the Oxen libraries (oxenmq, oxen-libquic, oxen-logging)
   are GPL-3.0. Session Router here is a modified build of 1.1.1 (exit mapping,
   Linux route handling and exit lease admission); the changes are the commits
-  on that branch, listed in debian/changelog. Source for this build:
+  up to the commit below, summarised in debian/changelog. Source for this build:
   @SR_SOURCE@
   Oxen packages: deb.oxen.io (source packages in the same pool).
   The other libraries in session-router/lib are unmodified Ubuntu 24.04
