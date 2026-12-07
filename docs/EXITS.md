@@ -179,7 +179,7 @@ fallback). An RPC that times out (10 s per try) or fails is skipped for the
 next one at once; the watcher stays on the one that works and tries the
 primary again after 5 minutes.
 
-The kit installs the router build in `dist/session-router-srnetx6/`. To use
+The kit installs the router build in `dist/session-router-rusty/`. To use
 another build, pass `--build NAME` (looks in `dist/session-router-NAME/`) or
 `--debs DIR`. `scripts/fetch-session-router.sh` reads the same name from
 `SR_BUILD`.

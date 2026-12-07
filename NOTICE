@@ -17,10 +17,10 @@ Third-party code that is built or linked:
 
 Third-party binaries shipped in this repository:
 
-  dist/session-router-srnetx6/  Session Router 1.1.1 (modified build) and its
+  dist/session-router-rusty/    Session Router 1.1.1 (modified build) and its
                                libsessionrouter packages — GPL-3.0. Source for
                                this exact build: see SOURCE in that directory
-                               (https://github.com/carlcrainellc/session-router/tree/seshswap/router-1.1.1-srnetx6).
+                               (https://github.com/carlcrainellc/session-router/tree/3c651ec1b5db176a25dfc7ff029bab47d315de5a).
 
 The Linux release tarball also contains the official Monero CLI
 monero-wallet-rpc (BSD-3-Clause) and Ubuntu runtime libraries; see

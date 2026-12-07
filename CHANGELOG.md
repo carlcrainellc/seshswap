@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.9 (release candidate; not released yet)
+## 0.1.9 — 7 December 2026
 
 - The app is now called SeshSwap Testnet: window title, Start menu entry
   (setup removes the old `SeshSwap` entry), a testnet strip at the top of

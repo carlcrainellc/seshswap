@@ -9,8 +9,8 @@
 #
 # Usage:
 #   scripts/package-linux.sh [VERSION]
-#   SR_BUILD=srnetx7 scripts/package-linux.sh   # a newer router: put its three
-#       .debs and a SHA256SUMS in dist/session-router-srnetx7/ first
+#   SR_BUILD=NAME scripts/package-linux.sh   # a newer router: put its three
+#       .debs and a SHA256SUMS in dist/session-router-NAME/ first
 #
 # Needs: go, curl, gpg, sha256sum, patchelf, python3, dpkg-deb (or ar), tar.
 # Linux x86_64 only.
@@ -19,7 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 VER="${1:-${SESHSWAP_VERSION:-$(git describe --tags --always 2>/dev/null | sed 's/^v//')}}"
 VER="${VER:-0.0.0-dev}"
-SR_BUILD="${SR_BUILD:-srnetx6}"
+SR_BUILD="${SR_BUILD:-rusty}"
 MONERO_V=v0.18.5.4
 MONERO_FPR=81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92   # binaryFate's signing key
 NAME="seshswap-$VER-linux-x86_64"

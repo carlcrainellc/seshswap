@@ -96,7 +96,7 @@ End-to-end tests on local devnets: `scripts/setup.sh`, then
 | `contracts/` | swap contract (`XmrSwapV3`), `SeshRegistry`, `ExitLease`, `ExitPay` |
 | `seller-kit/` | run a Session Router exit and list it |
 | `packaging/linux/`, `scripts/` | Linux bundle and release |
-| `dist/session-router-srnetx6/` | Session Router build used by the bundle (source: `SOURCE`) |
+| `dist/session-router-rusty/` | Session Router build used by the bundle (source: `SOURCE`) |
 
 Docs: [wallet](docs/WALLET.md), [registry](docs/REGISTRY.md),
 [exits](docs/EXITS.md), [design](DESIGN.md).
@@ -105,4 +105,4 @@ Docs: [wallet](docs/WALLET.md), [registry](docs/REGISTRY.md),
 
 MIT (see [LICENSE](LICENSE)). Third-party parts: [NOTICE](NOTICE).
 Session Router is GPL-3.0; source for the bundled build is at
-https://github.com/carlcrainellc/session-router/tree/seshswap/router-1.1.1-srnetx6.
+https://github.com/carlcrainellc/session-router/tree/3c651ec1b5db176a25dfc7ff029bab47d315de5a.

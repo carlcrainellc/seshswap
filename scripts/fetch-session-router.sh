@@ -5,7 +5,7 @@
 #
 # By default the three Session Router packages are our
 # patched 1.1.1-2 build (MapExit/UnmapExit, Linux route fixes, exit lease
-# admission), shipped in dist/session-router-$SR_BUILD/ (default srnetx6) and
+# admission), shipped in dist/session-router-$SR_BUILD/ (default rusty) and
 # pinned by SHA-256 below (or by the SHA256SUMS next to them). Stock 1.1.1 cannot route your traffic through an
 # exit. SR_OFFICIAL=1 fetches the stock oxen packages instead (no exits).
 #
@@ -35,7 +35,7 @@ SETCAP=0
 if [[ "${1:-}" == "--setcap" ]]; then SETCAP=1; shift; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${1:-$HERE/swapd/bin/session-router}"
-SR_BUILD="${SR_BUILD:-srnetx6}"
+SR_BUILD="${SR_BUILD:-rusty}"
 VERSION="1.1.1-2+${SR_BUILD}~ubuntu2404"
 if [[ "${SR_OFFICIAL:-0}" == 1 ]]; then VERSION="1.1.1-2~ubuntu2404"; fi
 

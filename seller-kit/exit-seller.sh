@@ -38,7 +38,7 @@
 #   --dns-forward IP    test hosts only: forward the resolver to IP instead of recursing from the roots
 #   --allow-net CIDR    test hosts only: let buyers reach CIDR even though it is a private range
 #                       (needed where the host's own egress is a proxy on a reserved range)
-#   --build NAME        patched Session Router build to install (default srnetx6)
+#   --build NAME        patched Session Router build to install (default rusty)
 #   --debs DIR          its debs (default: ../dist/session-router-BUILD)
 #   --swapd PATH        swapd binary for the watcher (default: PREFIX/bin/swapd)
 #   --rpc URL[,URL...]  Arbitrum Sepolia RPCs, primary first; the watcher moves to the next one when
@@ -87,7 +87,7 @@ PREFIX=${PREFIX:-/opt/srnet-exit}
 # Saved settings fill in whatever the flags and environment left empty.
 [ -f "$PREFIX/config/kit.env" ] && . "$PREFIX/config/kit.env"
 : "${LISTING:=0}" "${WAN_IF:=}" "${PORT:=1090}" "${TUN:=sr-tun-seller}" "${DNS_IP:=10.195.0.53}"
-: "${DNS_FORWARD:=}" "${ALLOW_NET:=}" "${SR_BUILD:=srnetx6}" "${DEBS:=}" "${SWAPD:=}" "${RPC:=}"
+: "${DNS_FORWARD:=}" "${ALLOW_NET:=}" "${SR_BUILD:=rusty}" "${DEBS:=}" "${SWAPD:=}" "${RPC:=}"
 : "${UNBOUND:=/usr/sbin/unbound}" "${IPV6:=auto}" "${WATCHDOG:=on}" "${WATCHDOG_ARGS:=}" "${PROBE_NS:=exitprobe}"
 TUN_NET4=10.193.0.0/16
 TUN_NET6=fd2e:7365:7369::/64
