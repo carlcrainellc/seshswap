@@ -1,10 +1,11 @@
-// Package relay is a stateless relayer: it submits claims signed by XMR
-// sellers (who hold no ETH) and is paid the signed fee out of the swap.
-// It never needs to be trusted with funds: the signature fixes recipient and fee.
+// Package relay is a stateless relayer for the claimer's secret-free
+// messages: claim intents and "XMR locked" acks. Both are signed by the
+// swap's claimer key, carry no secret, and are submitted for free.
 //
-// It also submits the claimer's secret-free messages (claim intents and
-// "XMR locked" acks) for free: they carry no secret, and the relayer is paid
-// when it later submits the claim itself.
+// Claims are not relayed. A claim reveals the claimer's key share; a relayer
+// holding it could wait until the intent deadline and pass it to the taker,
+// who could then refund and also sweep the XMR. The claimer submits its own
+// claim with its gas key.
 package relay
 
 import (
@@ -41,7 +42,7 @@ type Server struct {
 	MinFeeMultiplier float64
 	// TokenMinFee: for ERC-20 swaps, minimum fee per token (token units); unknown tokens are refused.
 	TokenMinFee map[eth.Address]*big.Int
-	// Refuse (optional operator policy) declines some kinds ("claim", "claimIntent",
+	// Refuse (optional operator policy) declines some kinds ("claimIntent",
 	// "ack") for some swaps.
 	Refuse func(kind string, swapID eth.Hash) bool
 	Logf   func(string, ...any)
@@ -109,7 +110,9 @@ func (s *Server) broadcast(ctx context.Context, data []byte, check func(*eth.Tx)
 	}
 	defer func() { s.done(key, h) }()
 	msg := eth.CallMsg{From: s.Key.Address(), To: &s.K.Addr, Data: data}
-	// simulate first: a reverted claim would publish the secret for nothing
+	// Simulate first so a reverted intent or ack does not cost the relayer
+	// gas. Only secret-free calldata reaches this point (claims are refused
+	// in Submit), so the simulation shows the node nothing private.
 	if _, err := s.K.C.EthCall(ctx, msg); err != nil {
 		return eth.Hash{}, fmt.Errorf("simulation failed: %w", err)
 	}
@@ -211,35 +214,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Submit validates and broadcasts a relayed claim.
+// ErrClaimsNotRelayed is returned for any claim sent to a relayer.
+var ErrClaimsNotRelayed = errors.New("this relayer does not submit claims: a claim reveals the claimer's secret, so the claimer submits it itself")
+
+// Submit refuses relayed claims without reading them further and without
+// any RPC call, so the secret in a claim never reaches a node from here.
 func (s *Server) Submit(ctx context.Context, c *eth.RelayedClaim) (eth.Hash, error) {
-	if c.Swap == nil || c.Secret == nil || c.Fee == nil || c.Swap.CheckNumbers() != nil ||
-		!eth.FitsU256(c.Secret) || !eth.FitsU256(c.Fee) {
-		return eth.Hash{}, errors.New("missing fields")
-	}
-	if s.Refuse != nil && s.Refuse("claim", c.Swap.ID()) {
-		return eth.Hash{}, errors.New("relayer policy: not relaying this")
-	}
-	if !c.Relayer.IsZero() && c.Relayer != s.Key.Address() {
-		return eth.Hash{}, errors.New("claim is bound to another relayer")
-	}
-	if err := eth.VerifyClaimSig(s.K.ChainID, s.K.Addr, c); err != nil {
-		return eth.Hash{}, err
-	}
-	data := eth.EncodeClaimRelayed(c)
-	// Token fees can be checked before simulation so a leftover ETH wei fee
-	// (fee >= value) is refused with a clear error instead of BadParams.
-	if !c.Swap.Asset.IsZero() {
-		if err := s.checkFee(c, nil); err != nil {
-			return eth.Hash{}, err
-		}
-	}
-	h, err := s.broadcast(ctx, data, func(tx *eth.Tx) error { return s.checkFee(c, tx) })
-	if err != nil {
-		return eth.Hash{}, err
-	}
-	s.logf("relay: submitted claim for swap %s fee %s tx %s", c.Swap.ID().Hex(), c.Fee, h.Hex())
-	return h, nil
+	return eth.Hash{}, ErrClaimsNotRelayed
 }
 
 // SubmitIntent validates and broadcasts a claim intent or an ack. Free.
@@ -277,34 +258,6 @@ func (s *Server) SubmitIntent(ctx context.Context, in *Intent) (eth.Hash, error)
 	}
 	s.logf("relay: submitted %s for swap %s tx %s", in.Kind, in.Swap.ID().Hex(), h.Hex())
 	return h, nil
-}
-
-func (s *Server) checkFee(c *eth.RelayedClaim, tx *eth.Tx) error {
-	if c.Fee == nil {
-		return errors.New("missing fee")
-	}
-	if c.Swap.Value != nil && c.Fee.Cmp(c.Swap.Value) >= 0 {
-		return fmt.Errorf("fee %s is not less than locked value %s (fee must be in asset units)", c.Fee, c.Swap.Value)
-	}
-	if c.Swap.Asset.IsZero() {
-		if tx == nil {
-			return errors.New("missing gas estimate for ETH fee")
-		}
-		cost := new(big.Float).SetInt(new(big.Int).Mul(new(big.Int).SetUint64(tx.Gas), tx.FeeCap))
-		need, _ := cost.Mul(cost, big.NewFloat(s.MinFeeMultiplier)).Int(nil)
-		if c.Fee.Cmp(need) < 0 {
-			return fmt.Errorf("fee too low: need >= %s wei", need)
-		}
-		return nil
-	}
-	min, ok := s.TokenMinFee[c.Swap.Asset]
-	if !ok {
-		return errors.New("token not accepted by this relayer")
-	}
-	if c.Fee.Cmp(min) < 0 {
-		return fmt.Errorf("fee too low: need >= %s token units", min)
-	}
-	return nil
 }
 
 // quoteFee returns the advertised minimum fee for asset, in token units (or wei).
@@ -352,11 +305,6 @@ func QuoteFee(ctx context.Context, url string, asset eth.Address) (*big.Int, str
 		return nil, q.Units, errors.New("bad fee in quote")
 	}
 	return fee, q.Units, nil
-}
-
-// Post posts a claim to a relayer URL.
-func Post(ctx context.Context, url string, c *eth.RelayedClaim) (eth.Hash, error) {
-	return post(ctx, url+"/v1/relay", c)
 }
 
 // PostIntent posts a claim intent or an ack to a relayer URL.

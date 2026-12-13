@@ -26,11 +26,11 @@ func TestPostOverSeshLoop(t *testing.T) {
 	HTTP = loop.Client()
 	t.Cleanup(func() { HTTP = old })
 
-	h, err := Post(t.Context(), "http://relayer.sesh", &eth.RelayedClaim{})
+	h, err := PostIntent(t.Context(), "http://relayer.sesh", &Intent{Kind: "ack"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != "/v1/relay" {
+	if path != "/v1/intent" {
 		t.Fatalf("path %s", path)
 	}
 	if host != "relayer.sesh" && host != "relayer.sesh:80" {
