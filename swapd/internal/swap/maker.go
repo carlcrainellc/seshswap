@@ -246,6 +246,7 @@ func (e *Engine) validateLock(r *Record, s *eth.Swap, id eth.Hash, now uint64) e
 	if err != nil {
 		return err
 	}
+	defer my.Zero()
 	their, err := keys.PointFromHex(r.TheirSpend)
 	if err != nil {
 		return err
@@ -310,6 +311,7 @@ func (e *Engine) claimIntent(ctx context.Context, r *Record, now uint64) error {
 	if err != nil {
 		return err
 	}
+	defer ck.Zero()
 	sig := eth.SignIntent(ck, e.K.ChainID, e.K.Addr, r.SwapID)
 	r.IntentAt = now
 	if len(e.Relayers) > 0 && (r.IntentTries < 2*len(e.Relayers) || e.EthKey == nil) {
@@ -337,6 +339,7 @@ func (e *Engine) ack(ctx context.Context, r *Record) error {
 	if err != nil {
 		return err
 	}
+	defer ck.Zero()
 	to := r.PayoutTo
 	if r.ExitPay != nil { // a premium is not exit money
 		to = r.ExitPay.RefundTo
@@ -395,10 +398,12 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 	if err != nil {
 		return err
 	}
+	defer ck.Zero()
 	my, err := keys.ScalarFromHex(r.MySpend)
 	if err != nil {
 		return err
 	}
+	defer my.Zero()
 	c := eth.SignClaim(ck, e.K.ChainID, e.K.Addr, r.Swap, my.Int(), to, e.EthKey.Address(), big.NewInt(0))
 	r.RelaySentAt = now
 	return e.sendReveal(ctx, r, "claim", e.EthKey, eth.EncodeClaimRelayed(c), MClaiming, deadline, now)

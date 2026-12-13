@@ -166,7 +166,36 @@ type Record struct {
 	// to lock. We then never mark it ready; we only refund.
 	LockMismatch string `json:"lockMismatch,omitempty"`
 
+	// SecretsWiped: the swap finished and its key material moved to the
+	// "keys-<id>" store entry (see Engine.retire).
+	SecretsWiped bool `json:"secretsWiped,omitempty"`
+
 	Log []string `json:"log"`
 }
 
 func (r *Record) name() string { return "swap-" + r.ID }
+
+// SwapSecrets is the key material of a finished swap, kept in its own
+// encrypted store entry ("keys-<id>") after the record drops it.
+type SwapSecrets struct {
+	MySpend     string `json:"mySpend,omitempty"`
+	MyView      string `json:"myView,omitempty"`
+	ClaimerKey  string `json:"claimerKey,omitempty"`
+	TheirSecret string `json:"theirSecret,omitempty"`
+}
+
+func (r *Record) secrets() SwapSecrets {
+	return SwapSecrets{MySpend: r.MySpend, MyView: r.MyView, ClaimerKey: r.ClaimerKey, TheirSecret: r.TheirSecret}
+}
+
+// wipeSecrets drops the record's key material. Go strings cannot be
+// overwritten, so this only drops the references; the memory is reused once
+// the garbage collector frees it. Scalars and keys decoded from these strings
+// are zeroed where they are used.
+func (r *Record) wipeSecrets() {
+	r.MySpend, r.MyView, r.ClaimerKey, r.TheirSecret = "", "", "", ""
+	if r.Pending != nil && r.Pending.Reveal {
+		r.Pending.Raw = ""
+	}
+	r.SecretsWiped = true
+}

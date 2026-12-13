@@ -71,6 +71,13 @@ func NewKey() (*Key, error) {
 	return &Key{p}, nil
 }
 
+// Zero overwrites the private key in memory (best effort; see keys.Scalar.Zero).
+func (k *Key) Zero() {
+	if k != nil && k.priv != nil {
+		k.priv.Zero()
+	}
+}
+
 func (k *Key) Hex() string { b := k.priv.Key.Bytes(); return hex.EncodeToString(b[:]) }
 
 func (k *Key) Address() Address {

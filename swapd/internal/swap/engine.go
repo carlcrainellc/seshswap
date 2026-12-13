@@ -353,9 +353,31 @@ func (e *Engine) Load() error {
 		if err := e.Store.Get(n, &r); err != nil {
 			return fmt.Errorf("%s: %w", n, err)
 		}
+		if e.retire(&r) {
+			_ = e.Store.Put(r.name(), &r)
+		}
 		e.records[r.ID] = &r
 	}
 	return nil
+}
+
+// retire moves a finished swap's key material out of the record, so it no
+// longer stays in memory for the life of the process. The secrets are kept
+// encrypted on disk under "keys-<id>" first (a sweep at one confirmation can
+// still be undone by a Monero reorg, and the full key is then needed again).
+// It reports whether the record changed.
+func (e *Engine) retire(r *Record) bool {
+	if !r.Phase.Terminal() || r.SecretsWiped {
+		return false
+	}
+	if sec := r.secrets(); sec != (SwapSecrets{}) {
+		if err := e.Store.Put("keys-"+r.ID, &sec); err != nil {
+			e.logf(r, "could not archive the swap keys (kept in the record): %v", err)
+			return false
+		}
+	}
+	r.wipeSecrets()
+	return true
 }
 
 // Add persists a new record (secrets hit the disk before anything is sent).
@@ -390,6 +412,7 @@ func (e *Engine) Update(id string, fn func(r *Record) error) error {
 	if err := fn(r); err != nil {
 		return err
 	}
+	e.retire(r)
 	return e.Store.Put(r.name(), r)
 }
 
@@ -569,6 +592,7 @@ func (e *Engine) stepOne(ctx context.Context, id string) {
 		e.logf(r, "step error (will retry): %v", err)
 	}
 	cancel()
+	e.retire(r)
 	e.mu.Lock()
 	e.records[id] = r
 	e.mu.Unlock()
@@ -684,11 +708,15 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 		gas = g
 	}
 	gas = bumpedGas(gas, r.GasBump)
+	// The calldata and the signed bytes hold the secret: zero them once the
+	// hex copy is in the record (best effort; see keys.Scalar.Zero).
+	defer clear(data)
 	tx, err := e.K.C.BuildTxFixedGas(ctx, key, &e.K.Addr, nil, data, gas)
 	if err != nil {
 		return fmt.Errorf("%s: build failed: %w", kind, err)
 	}
 	raw, h := tx.Sign(key)
+	defer clear(raw)
 	prevPhase := r.Phase
 	p := &PendingTx{Kind: kind, Raw: hex.EncodeToString(raw), Hash: h, Reveal: true, Deadline: deadline,
 		Nonce: tx.Nonce, Gas: gas, FeeCap: tx.FeeCap.String(), TipCap: tx.TipCap.String()}
@@ -765,6 +793,7 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			// lands in time. Publishing it now could hand the counterparty our
 			// secret while our transaction fails. Drop it: the secret stays private.
 			e.logf(r, "%s was never broadcast and less than the safety margin is left; dropping it (secret stays private)", p.Kind)
+			p.Raw = "" // drop the signed reveal (strings cannot be overwritten in Go)
 			r.Pending = nil
 			if e.EthKey != nil {
 				e.K.C.ForgetNonce(e.EthKey.Address(), p.Nonce) // give back only this nonce
@@ -780,7 +809,11 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			return true, nil
 		}
 		raw, _ := hex.DecodeString(p.Raw)
-		if _, err := e.K.C.SendRaw(ctx, raw); err != nil && !alreadyKnown(err) {
+		_, err := e.K.C.SendRaw(ctx, raw)
+		if p.Reveal {
+			clear(raw)
+		}
+		if err != nil && !alreadyKnown(err) {
 			// Nonce already used: either ours was mined (and the node can't find the
 			// receipt yet) or another tx took the nonce. Drop the intent; every phase
 			// re-derives what happened from contract state (and the lock from logs).
@@ -870,6 +903,7 @@ func (e *Engine) shared(r *Record) (*keys.Shared, keys.Scalar, error) {
 	if err != nil {
 		return nil, keys.Scalar{}, err
 	}
+	defer myView.Zero()
 	their, err := keys.PointFromHex(r.TheirSpend)
 	if err != nil {
 		return nil, keys.Scalar{}, err
@@ -878,6 +912,7 @@ func (e *Engine) shared(r *Record) (*keys.Shared, keys.Scalar, error) {
 	if err != nil {
 		return nil, keys.Scalar{}, err
 	}
+	defer theirView.Zero()
 	sh, err := keys.SharedAddress(r.XmrNet, my.Public(), their, myView, theirView)
 	return sh, my, err
 }
@@ -885,10 +920,11 @@ func (e *Engine) shared(r *Record) (*keys.Shared, keys.Scalar, error) {
 // sharedFunds reports how much of the agreed amount is at the shared address with >= confs
 // confirmations and no unlock_time (a lock far in the future would freeze the coins).
 func (e *Engine) sharedFunds(ctx context.Context, r *Record, confs uint64) (ok uint64, seen bool, err error) {
-	sh, _, err := e.shared(r)
+	sh, my, err := e.shared(r)
 	if err != nil {
 		return 0, false, err
 	}
+	my.Zero()
 	name := "v-" + r.ID
 	if err := e.Wallet.FromKeys(ctx, name, sh.Address, sh.ViewKey.Hex(), "", r.RestoreHeight); err != nil {
 		return 0, false, err
@@ -946,11 +982,14 @@ func (e *Engine) sweep(ctx context.Context, r *Record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	defer my.Zero()
 	their, err := keys.ScalarFromHex(r.TheirSecret)
 	if err != nil {
 		return false, err
 	}
+	defer their.Zero()
 	full := my.Add(their)
+	defer full.Zero()
 	if !full.Public().Equal(sh.SpendPub) {
 		return false, errors.New("revealed secret does not complete the shared key")
 	}

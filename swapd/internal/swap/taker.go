@@ -80,6 +80,7 @@ func (e *Engine) stepTaker(ctx context.Context, r *Record, head *eth.Head) error
 		if err != nil {
 			return err
 		}
+		defer my.Zero()
 		their, err := keys.PointFromHex(r.TheirSpend)
 		if err != nil {
 			return err
@@ -245,6 +246,7 @@ func (e *Engine) refund(ctx context.Context, r *Record, now, deadline uint64) er
 	if err != nil {
 		return err
 	}
+	defer my.Zero()
 	return e.sendReveal(ctx, r, "refund", e.EthKey, eth.EncodeRefund(r.Swap, my.Int()), TRefunding, deadline, now)
 }
 
@@ -255,6 +257,7 @@ func (e *Engine) verifyOwnLock(r *Record) error {
 	if err != nil {
 		return err
 	}
+	defer my.Zero()
 	their, err := keys.PointFromHex(r.TheirSpend)
 	if err != nil {
 		return err

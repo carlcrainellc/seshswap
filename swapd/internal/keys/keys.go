@@ -68,6 +68,15 @@ func ScalarFromUniform(wide []byte) (Scalar, error) {
 	return Scalar{s}, nil
 }
 
+// Zero overwrites the scalar in memory. Best effort: Go may have copied the
+// value elsewhere (big.Int results of Int, hex strings, the garbage
+// collector moving memory), and strings cannot be overwritten at all.
+func (s Scalar) Zero() {
+	if s.s != nil {
+		s.s.Set(edwards25519.NewScalar())
+	}
+}
+
 func (s Scalar) Bytes() []byte       { return s.s.Bytes() }
 func (s Scalar) Hex() string         { return hex.EncodeToString(s.s.Bytes()) }
 func (s Scalar) Public() Point       { return Point{new(edwards25519.Point).ScalarBaseMult(s.s)} }
