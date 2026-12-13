@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- The maker submits its own claim with its gas key. Claims are no longer
+  handed to relayers, and the relayer rejects them; relayers still carry
+  intents and acks for free.
+- Before refunding a swap whose registry commitment the taker never
+  acknowledged, the maker slashes that commitment first.
+- On Arbitrum chains the maker and wallet use a 1 hour margin and treat a block
+  as final only at or below the RPC's safe head.
+- The maker steps swaps concurrently, nearest deadline first, so one slow swap
+  no longer holds up the others.
+- Swap secrets are wiped from the swap record once a swap finishes.
+- Open unfunded quotes and total exposure are capped by default, and the quote
+  and swap endpoints are rate-limited per client.
+- USDC offers quote the taker premium (converted through the ETH/USD feed).
+- The fair price check is off on networks whose XMR/USD feed is a mock, and
+  the wallet says so instead of showing a number.
+
 ## 0.1.9 — 7 December 2026
 
 - The app is now called SeshSwap Testnet: window title, Start menu entry
