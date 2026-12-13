@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"math/big"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -267,7 +269,7 @@ type Engine struct {
 	// node link can't hold a swap forever. 0 = DefaultStepTimeout.
 	StepTimeout time.Duration
 
-	// mu guards the records map and the records in it. It is only held for
+	// mu guards the records map, the records in it, and inflight. It is only held for
 	// short in-memory work, never across a network call, so status reads
 	// stay quick while a step waits on a slow node.
 	mu      sync.Mutex
@@ -275,6 +277,14 @@ type Engine struct {
 	// wmu serializes writers (a step, Update) per record.
 	wmuMu sync.Mutex
 	wmu   map[string]*sync.Mutex
+
+	// MaxParallelSteps bounds how many swaps step at once (0 = DefaultMaxParallelSteps).
+	MaxParallelSteps int
+	semOnce          sync.Once
+	stepSem          chan struct{}
+	inflight         map[string]bool // swaps with a step running (guarded by mu)
+	// stepFn replaces step in tests.
+	stepFn func(ctx context.Context, r *Record) error
 }
 
 // DefaultStepTimeout is the longest one swap step may take.
@@ -404,10 +414,15 @@ func (e *Engine) IDs() []string {
 	return ids
 }
 
-// Run steps every unfinished swap until ctx is cancelled.
+// Run steps every unfinished swap until ctx is cancelled. Swaps step
+// concurrently, so one swap stuck on a slow node does not hold back another
+// swap's cancel or claim; a swap whose step is still running is skipped until
+// it finishes.
 func (e *Engine) Run(ctx context.Context, every time.Duration) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
-		e.StepAll(ctx)
+		e.startDue(ctx, &wg)
 		select {
 		case <-ctx.Done():
 			return
@@ -416,13 +431,111 @@ func (e *Engine) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
+// StepAll steps every unfinished swap once, concurrently, and waits for them.
 func (e *Engine) StepAll(ctx context.Context) {
-	for _, id := range e.IDs() {
-		if ctx.Err() != nil {
+	var wg sync.WaitGroup
+	e.startDue(ctx, &wg)
+	wg.Wait()
+}
+
+// DefaultMaxParallelSteps is how many swaps may step at once by default.
+const DefaultMaxParallelSteps = 16
+
+// startDue starts a step for every unfinished swap that is not already
+// stepping, nearest deadline first. Each step holds its swap's writer lock.
+// At most MaxParallelSteps run at once; when all slots are busy, startDue
+// waits for one, so the most urgent swap gets the next free slot.
+func (e *Engine) startDue(ctx context.Context, wg *sync.WaitGroup) {
+	e.semOnce.Do(func() {
+		n := e.MaxParallelSteps
+		if n <= 0 {
+			n = DefaultMaxParallelSteps
+		}
+		e.stepSem = make(chan struct{}, n)
+	})
+	for _, id := range e.dueIDs(uint64(time.Now().Unix())) {
+		e.mu.Lock()
+		if e.inflight == nil {
+			e.inflight = map[string]bool{}
+		}
+		busy := e.inflight[id]
+		if !busy {
+			e.inflight[id] = true
+		}
+		e.mu.Unlock()
+		if busy {
+			continue
+		}
+		select {
+		case e.stepSem <- struct{}{}:
+		case <-ctx.Done():
+			e.mu.Lock()
+			delete(e.inflight, id)
+			e.mu.Unlock()
 			return
 		}
-		e.stepOne(ctx, id)
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			defer func() {
+				<-e.stepSem
+				e.mu.Lock()
+				delete(e.inflight, id)
+				e.mu.Unlock()
+			}()
+			e.stepOne(ctx, id)
+		}(id)
 	}
+}
+
+// dueIDs lists unfinished swaps, nearest deadline first.
+func (e *Engine) dueIDs(now uint64) []string {
+	type due struct {
+		id string
+		at uint64
+	}
+	e.mu.Lock()
+	ds := make([]due, 0, len(e.records))
+	for id, r := range e.records {
+		if !r.Phase.Terminal() {
+			ds = append(ds, due{id, nextDeadline(r, now)})
+		}
+	}
+	e.mu.Unlock()
+	sort.Slice(ds, func(i, j int) bool {
+		if ds[i].at != ds[j].at {
+			return ds[i].at < ds[j].at
+		}
+		return ds[i].id < ds[j].id
+	})
+	ids := make([]string, len(ds))
+	for i, d := range ds {
+		ids[i] = d.id
+	}
+	return ids
+}
+
+// nextDeadline is the earliest time limit of r still ahead of now (a pending
+// reveal's last safe moment, t1, t2, the quote expiry); MaxUint64 if none.
+func nextDeadline(r *Record, now uint64) uint64 {
+	best := uint64(math.MaxUint64)
+	consider := func(t uint64) {
+		if t != 0 && t >= now && t < best {
+			best = t
+		}
+	}
+	if p := r.Pending; p != nil {
+		consider(p.SafeUntil)
+		consider(p.Deadline)
+	}
+	if r.Swap != nil {
+		consider(r.Swap.T1)
+		consider(r.Swap.T2)
+	}
+	if r.Expires > 0 {
+		consider(uint64(r.Expires))
+	}
+	return best
 }
 
 // stepOne steps a copy of the record without holding e.mu (the step makes
@@ -470,6 +583,9 @@ func (e *Engine) safeStep(ctx context.Context, r *Record) (err error) {
 			err = fmt.Errorf("panic: %v", p)
 		}
 	}()
+	if e.stepFn != nil {
+		return e.stepFn(ctx, r)
+	}
 	return e.step(ctx, r)
 }
 
