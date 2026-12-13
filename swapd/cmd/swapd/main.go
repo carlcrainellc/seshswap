@@ -117,6 +117,9 @@ func main() {
 	minXmr := fs.Uint64("min-xmr", 0, "take: refuse quotes below this many piconero")
 	minConfs := fs.Uint64("min-confs", swap.XmrConfFloor, "take: least XMR confirmations before marking ready; asked of the maker (never below 10; scales up with amount and reorg depth)")
 	makerID := fs.String("maker-id", "", "take: pin the maker identity (hex ed25519 key from its signed offer document)")
+	direction := fs.String("direction", swap.DirEth2Xmr, "take: eth2xmr (buy XMR) or xmr2eth (sell XMR)")
+	maxXmr := fs.Uint64("max-xmr", 0, "take -direction xmr2eth: refuse to lock more than this many piconero")
+	payout := fs.String("payout", "", "take -direction xmr2eth: address the claim pays (default: the SWAPD_ETH_KEY address)")
 	_ = fs.Parse(os.Args[2:])
 	cfg := mustConfig(*cfgPath)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -229,6 +232,12 @@ func main() {
 			log.Fatal("maker needs offer and payoutTo")
 		}
 		check(api.CheckSpreadTiers(cfg.Offer.SpreadTiers))
+		if cfg.Offer.Reverse != nil {
+			if ethKey == nil {
+				log.Fatal("buying XMR (offer.reverse) needs SWAPD_ETH_KEY: the maker locks first")
+			}
+			check(cfg.Offer.Reverse.Check(cfg.Offer.Asset, cfg.Service != nil && cfg.Service.LivePrice))
+		}
 		cfg.Offer.ChainID, cfg.Offer.Contract, cfg.Offer.XmrNet = cid, cfg.Contract, cfg.XmrNet
 		m := &api.Maker{Offer: *cfg.Offer, Engine: eng, PayoutTo: cfg.PayoutTo}
 		m.ETHUSDFeed = cfg.ETHUSDFeed
@@ -321,6 +330,13 @@ func main() {
 			}
 		}
 	case "take":
+		if *direction == swap.DirXmr2Eth {
+			takeReverse(ctx, eng, ethKey, *makerURL, *value, *maxXmr, *payout, *minConfs, *makerID, poll)
+			return
+		}
+		if *direction != swap.DirEth2Xmr {
+			log.Fatalf("unknown direction %q", *direction)
+		}
 		if ethKey == nil {
 			log.Fatal("taker needs SWAPD_ETH_KEY")
 		}
@@ -425,5 +441,44 @@ func addrIf(a eth.Address) string {
 func check(err error) {
 	if err != nil {
 		log.Fatal(err)
+	}
+}
+
+// takeReverse sells XMR (direction xmr2eth). No ETH key is needed: the maker
+// locks first and pays the gas for our claim.
+func takeReverse(ctx context.Context, eng *swap.Engine, ethKey *eth.Key, makerURL, value string, maxXmr uint64, payout string, minConfs uint64, makerID string, poll time.Duration) {
+	v, ok := new(big.Int).SetString(value, 10)
+	if !ok || makerURL == "" || maxXmr == 0 {
+		log.Fatal("take -direction xmr2eth needs -maker, -value and -max-xmr")
+	}
+	var to eth.Address
+	switch {
+	case payout != "":
+		a, err := eth.ParseAddress(payout)
+		check(err)
+		to = a
+	case ethKey != nil:
+		to = ethKey.Address()
+	default:
+		log.Fatal("take -direction xmr2eth needs -payout (or SWAPD_ETH_KEY)")
+	}
+	rec, err := api.TakeReverse(ctx, eng, api.ReverseParams{MakerURL: makerURL, Value: v, MaxXMR: maxXmr, PayoutTo: to,
+		MinConfs: max(minConfs, swap.XmrConfFloor), MakerID: makerID})
+	check(err)
+	log.Printf("swap %s agreed: lock %d piconero -> %s units to %s (%d Monero confirmations; XMR must be visible within %ds of the maker's lock); shared address %s",
+		rec.ID, rec.XMR, v, to.Hex(), rec.MinConfs, rec.XmrLockBy, rec.SharedAddr)
+	for {
+		eng.StepAll(ctx)
+		ph, _, _ := eng.Get(rec.ID)
+		if ph.Terminal() {
+			log.Printf("swap %s finished: %s", rec.ID, ph)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			log.Printf("interrupted; state is saved: run swapd resume")
+			return
+		case <-time.After(poll):
+		}
 	}
 }

@@ -45,26 +45,27 @@ var one18 = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
 
 // Offer is what a maker advertises.
 type Offer struct {
-	ChainID     *big.Int     `json:"chainId"`
-	Contract    eth.Address  `json:"contract"`
-	Asset       eth.Address  `json:"asset"`       // 0x0 = native coin
-	PicoPerUnit *big.Int     `json:"picoPerUnit"` // piconero paid per 1e18 base units of asset
-	Min         *big.Int     `json:"min"`
-	Max         *big.Int     `json:"max"`
-	D1          uint64       `json:"d1"`
-	D2          uint64       `json:"d2"`
-	MinConfs    uint64       `json:"minConfs"`
-	XmrNet      keys.Network `json:"xmrNet"`
-	RelayFee    *big.Int     `json:"relayFee"`              // deducted from the asset amount by the relayer
-	TTL         int64        `json:"ttl"`                   // seconds the taker has to lock (quote expiry)
-	Grace       uint64       `json:"grace"`                 // intent freeze; 0 = from policy
-	PremiumBps  uint64       `json:"premiumBps"`            // taker premium, always locked in ETH (token swaps: converted with the ETH/USD feed), forfeited on a cancel after our ack
-	WaiveAfter  int          `json:"waiveAfter"`            // waive the premium after this many completed swaps with the same taker (0 = never)
-	SpreadBps   uint64       `json:"spreadBps"`             // with a price oracle: maker's spread below the mid price
-	SpreadTiers []SpreadTier `json:"spreadTiers,omitempty"` // optional size-based spreads; replace SpreadBps when set
-	Direction   string       `json:"direction"`             // "eth2xmr" (only direction built so far)
-	MaxConfs    uint64       `json:"maxConfs,omitempty"`    // most confirmations a taker may ask for; 0 = swap.XmrConfMax
-	Expires     int64        `json:"expires,omitempty"`
+	ChainID     *big.Int      `json:"chainId"`
+	Contract    eth.Address   `json:"contract"`
+	Asset       eth.Address   `json:"asset"`       // 0x0 = native coin
+	PicoPerUnit *big.Int      `json:"picoPerUnit"` // piconero paid per 1e18 base units of asset
+	Min         *big.Int      `json:"min"`
+	Max         *big.Int      `json:"max"`
+	D1          uint64        `json:"d1"`
+	D2          uint64        `json:"d2"`
+	MinConfs    uint64        `json:"minConfs"`
+	XmrNet      keys.Network  `json:"xmrNet"`
+	RelayFee    *big.Int      `json:"relayFee"`              // deducted from the asset amount by the relayer
+	TTL         int64         `json:"ttl"`                   // seconds the taker has to lock (quote expiry)
+	Grace       uint64        `json:"grace"`                 // intent freeze; 0 = from policy
+	PremiumBps  uint64        `json:"premiumBps"`            // taker premium, always locked in ETH (token swaps: converted with the ETH/USD feed), forfeited on a cancel after our ack
+	WaiveAfter  int           `json:"waiveAfter"`            // waive the premium after this many completed swaps with the same taker (0 = never)
+	SpreadBps   uint64        `json:"spreadBps"`             // with a price oracle: maker's spread below the mid price
+	SpreadTiers []SpreadTier  `json:"spreadTiers,omitempty"` // optional size-based spreads; replace SpreadBps when set
+	Direction   string        `json:"direction"`             // "eth2xmr": the terms above are for the maker selling XMR
+	Reverse     *ReverseOffer `json:"reverse,omitempty"`     // set if the maker also buys XMR (xmr2eth)
+	MaxConfs    uint64        `json:"maxConfs,omitempty"`    // most confirmations a taker may ask for; 0 = swap.XmrConfMax
+	Expires     int64         `json:"expires,omitempty"`
 }
 
 func (o *Offer) Quote(value *big.Int) uint64 {
@@ -84,6 +85,10 @@ type SwapRequest struct {
 	// The maker quotes at least this, or declines. Makers before 0.1.8 ignore
 	// it, so the taker checks the answer (CheckTerms).
 	MinConfs uint64 `json:"minConfs,omitempty"`
+	// Direction "xmr2eth": the taker sells XMR. Then Claimer is the taker's
+	// fresh claimer address and Owner is unused (the maker locks).
+	Direction string      `json:"direction,omitempty"`
+	Claimer   eth.Address `json:"claimer,omitempty"`
 }
 
 type SwapResponse struct {
@@ -105,6 +110,12 @@ type SwapResponse struct {
 	Sig           string      `json:"sig,omitempty"` // maker identity signature over all terms
 	// Registry is the maker's signed SeshRegistry commitment (listed makers only).
 	Registry *registry.SignedCommitment `json:"registry,omitempty"`
+	// xmr2eth only: the maker's owner address, the seconds after its lock by
+	// which our XMR must be visible, and the gas money it sends our claimer.
+	Direction string      `json:"direction,omitempty"`
+	Owner     eth.Address `json:"owner,omitempty"`
+	XmrLockBy uint64      `json:"xmrLockBy,omitempty"`
+	GasDrip   *big.Int    `json:"gasDrip,omitempty"`
 }
 
 func pokCtx(session, role string) []byte { return []byte("xmrswap-v3|" + session + "|" + role) }
@@ -161,6 +172,20 @@ func (m *Maker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			want = n
 		}
+		switch r.URL.Query().Get("direction") {
+		case "", swap.DirEth2Xmr:
+		case swap.DirXmr2Eth:
+			rq, err := m.reverseQuote(r.Context(), v, want)
+			if err != nil {
+				writeJSON(w, 422, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, 200, rq)
+			return
+		default:
+			writeJSON(w, 400, map[string]string{"error": "unknown direction"})
+			return
+		}
 		q, err := m.quote(r.Context(), v, eth.Address{}, want)
 		if err != nil {
 			writeJSON(w, 422, map[string]string{"error": err.Error()})
@@ -182,7 +207,16 @@ func (m *Maker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "bad json"})
 			return
 		}
-		resp, err := m.newSwap(r.Context(), &req)
+		var resp *SwapResponse
+		var err error
+		switch req.Direction {
+		case "", swap.DirEth2Xmr:
+			resp, err = m.newSwap(r.Context(), &req)
+		case swap.DirXmr2Eth:
+			resp, err = m.newReverseSwap(r.Context(), &req, clientKey(r))
+		default:
+			err = errors.New("unknown direction")
+		}
 		if err != nil {
 			writeJSON(w, 422, map[string]string{"error": err.Error()})
 			return

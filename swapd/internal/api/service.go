@@ -202,7 +202,15 @@ func (m *Maker) currentOffer() (Offer, error) {
 	o.PicoPerUnit = p
 	o.Expires = time.Now().Unix() + o.TTL
 	if o.Direction == "" {
-		o.Direction = "eth2xmr"
+		o.Direction = swap.DirEth2Xmr
+	}
+	if o.Reverse != nil {
+		rv := *o.Reverse
+		if ppu, _, _, err := m.reverseRate(); err == nil {
+			rv.PicoPerUnit = ppu
+		}
+		rv.XmrLockBy = m.reverseLockBy()
+		o.Reverse = &rv
 	}
 	return o, nil
 }
@@ -287,13 +295,9 @@ func (m *Maker) checkOpenQuotes() error {
 	if limit == 0 {
 		limit = DefaultMaxOpenQuotes
 	}
-	n := uint64(0)
-	for _, id := range m.Engine.IDs() {
-		ph, _, ok := m.Engine.Get(id)
-		if ok && ph == swap.MNegotiated {
-			n++
-		}
-	}
+	n := uint64(m.Engine.CountWhere(func(r *swap.Record) bool {
+		return r.Role == swap.Maker && r.Phase == swap.MNegotiated
+	}))
 	if n >= limit {
 		return fmt.Errorf("maker has too many open quotes (%d); try again shortly", n)
 	}
