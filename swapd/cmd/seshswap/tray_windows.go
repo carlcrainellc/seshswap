@@ -1,8 +1,7 @@
 package main
 
 // Quitting with a swap open: the wallet and Rusty's service keep running until the swap is finished.
-// enterBackground shows a notice and a notification-area (tray) icon and lets go of the console, so
-// closing the console window doesn't end the program. leaveBackground removes the icon at exit.
+// enterBackground shows a notice and a notification-area (tray) icon. leaveBackground removes the icon at exit.
 
 import (
 	"fmt"
@@ -295,9 +294,9 @@ func exePath() (string, error) {
 }
 
 // enterBackground is called when the user quits with n swaps open. It shows the notice and the tray
-// icon, after detaching from the console (afterDetach then points the log at the log file alone). It
+// icon (the window, if still open, is told it can close). It
 // returns true even if the icon can't be shown: the swap still has to finish.
-func enterBackground(n int, dir string, afterDetach func()) bool {
+func enterBackground(n int, dir string) bool {
 	bg.mu.Lock()
 	defer bg.mu.Unlock()
 	if bg.on {
@@ -307,7 +306,7 @@ func enterBackground(n int, dir string, afterDetach func()) bool {
 	fmt.Println()
 	fmt.Println("A swap is still open. SeshSwap will finish it in the background and close by itself when it is done.")
 	fmt.Println("Don't shut down the computer until then, or you can lose coins.")
-	detachConsole(afterDetach)
+	fmt.Println(frontBackgroundMark) // tells the window it can go
 	ready := make(chan bool, 1)
 	bg.done = make(chan struct{})
 	go trayLoop(ready, bg.done)
@@ -322,19 +321,6 @@ func enterBackground(n int, dir string, afterDetach func()) bool {
 		log.Print("tray icon: no answer in 3 s")
 	}
 	return true
-}
-
-var detachOnce sync.Once
-
-// detachConsole lets go of the console, once. Closing the console window ends every program still
-// attached to it, and Windows gives a program 5 s after that. afterDetach then points the log at
-// the log file alone (the console is gone).
-func detachConsole(afterDetach func()) {
-	detachOnce.Do(func() {
-		_, _, _ = pFreeConsole.Call()
-		afterDetach()
-		log.Print("detached from the console")
-	})
 }
 
 // leaveBackground removes the tray icon when the program ends.

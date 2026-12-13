@@ -123,6 +123,15 @@ func stopArgs(args []string) (dir string, now bool) {
 	return *d, *n
 }
 
+// tolerantWriter passes writes on but never reports an error: the window's pipe breaks when the
+// window is closed, and the log file must keep getting lines.
+type tolerantWriter struct{ w io.Writer }
+
+func (t tolerantWriter) Write(p []byte) (int, error) {
+	_, _ = t.w.Write(p)
+	return len(p), nil
+}
+
 // countOpen is open(), or -1 if it takes longer than limit.
 func countOpen(open func() int, limit time.Duration) int {
 	c := make(chan int, 1)
@@ -183,6 +192,7 @@ func run() int {
 	data := flag.String("data", "", "data directory (default "+defaultDataDir()+")")
 	listen := flag.String("listen", "", "page address, 127.0.0.1:port (default 127.0.0.1:7676)")
 	noBrowser := flag.Bool("no-browser", false, "don't open the browser; just print the address")
+	engineOf := flag.Int("engine-of", 0, "internal: run as the background part of the window with this process id (Windows)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "SeshSwap %s (testnet)\n\n%s\nOptions:\n", version, usage)
 		flag.PrintDefaults()
@@ -193,6 +203,13 @@ func run() int {
 	if dir == "" {
 		dir = defaultDataDir()
 	}
+	if *engineOf == 0 {
+		// Windows: the window is a thin front for a copy of this program that has no console, so
+		// closing the window doesn't end a swap that is still open (see front_windows.go).
+		if code, ok := runFront(dir); ok {
+			return code
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "seshswap:", err)
 		return 1
@@ -200,7 +217,7 @@ func run() int {
 	logf, err := os.OpenFile(filepath.Join(dir, "logs", "seshswap.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err == nil {
 		defer logf.Close()
-		log.SetOutput(io.MultiWriter(os.Stderr, logf))
+		log.SetOutput(io.MultiWriter(tolerantWriter{os.Stderr}, logf))
 	}
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("seshswap: ")
@@ -280,13 +297,6 @@ func run() int {
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
-	afterDetach := func() {
-		if logf != nil {
-			log.SetOutput(logf)
-		} else {
-			log.SetOutput(io.Discard)
-		}
-	}
 	go func() {
 		for {
 			select {
@@ -294,11 +304,6 @@ func run() int {
 				return
 			case sig := <-sigs:
 				log.Printf("quit requested (%v)", sig)
-				if sig == syscall.SIGTERM {
-					// Windows sends this when the console window is closed, and ends the
-					// program 5 s later unless it has let go of the console.
-					detachConsole(afterDetach)
-				}
 				select {
 				case quitReq <- false:
 				default:
@@ -320,8 +325,17 @@ func run() int {
 		}
 		return 0
 	}, func(n int) bool {
-		return enterBackground(n, dir, afterDetach)
+		return enterBackground(n, dir)
 	}, 3*time.Second)
+	if *engineOf > 0 {
+		// The window ended (closed, killed, Ctrl-C): quit as if asked to.
+		watchParent(*engineOf, func() {
+			select {
+			case quitReq <- false:
+			default:
+			}
+		})
+	}
 
 	// Monero: the bundled monero-wallet-rpc, unless the config points at one.
 	var mon *moneroRPC
