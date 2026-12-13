@@ -34,6 +34,9 @@ type Chain struct {
 	// XMRUSDNote explains the XMR/USD source. On Arbitrum Sepolia there is
 	// no official Chainlink XMR/USD feed; a mock aggregator is used instead.
 	XMRUSDNote string `json:"xmrUsdNote,omitempty"`
+	// XMRUSDMock: XMRUSDFeed is a mock aggregator, not a market price, so the
+	// fair-price check is off on this chain.
+	XMRUSDMock bool `json:"xmrUsdMock,omitempty"`
 	// SeshRegistry for Contract (bonded makers and .sesh listings).
 	Registry          string `json:"registry,omitempty"`
 	RegistryFromBlock uint64 `json:"registryFromBlock,omitempty"`
@@ -90,6 +93,7 @@ func builtins() map[string]Chain {
 			USDCDecimals: 6,
 			FairMaxBps:   DefaultFairMaxBps,
 			XMRUSDNote:   "a mock XMR/USD feed (no official Chainlink XMR/USD on Arbitrum Sepolia)",
+			XMRUSDMock:   true,
 			// SeshRegistry, redeployed 22 Nov 2026 (CT) for the new XmrSwapV3,
 			// with the placeholder testnet parameters in docs/REGISTRY.md.
 			Registry:          "0x6Ca637f1830A1c6bc817A7c60a11481735dfdF10",
@@ -179,6 +183,17 @@ func overlay(base Chain, o Override) Chain {
 		base.FairMaxBps = DefaultFairMaxBps
 	}
 	return base
+}
+
+// MockXMRUSDFeed reports whether addr is a built-in chain's mock XMR/USD
+// aggregator (whatever chain or override the config uses).
+func MockXMRUSDFeed(addr string) bool {
+	for _, ch := range builtins() {
+		if ch.XMRUSDMock && equalAddr(addr, ch.XMRUSDFeed) {
+			return true
+		}
+	}
+	return false
 }
 
 func equalAddr(a, b string) bool {

@@ -26,6 +26,9 @@ type Check struct {
 	UpdatedAt    int64   `json:"updatedAt,omitempty"`
 	ETHUSD       float64 `json:"ethUsd,omitempty"`
 	ETHUSDSource string  `json:"ethUsdSource,omitempty"`
+	// Off: there is no real XMR/USD price on this network, so no comparison
+	// was made (Fair, Implied and OffBps are unset); Source says why.
+	Off bool `json:"off,omitempty"`
 }
 
 // Latest is one AggregatorV3 latestRoundData reading.

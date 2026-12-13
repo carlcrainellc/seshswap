@@ -502,6 +502,9 @@ function fairPriceBox(q) {
   }
   const f = q.fairPrice;
   if (!f) return "";
+  if (f.off) {
+    return `<div class="a" data-testid="fair-price-off">The fair price check is off on this network (${esc(f.source||"no real XMR/USD price feed")}). Compare the rate with a market price yourself.</div>`;
+  }
   const off = (Number(f.offBps||0)/100).toFixed(1);
   const fair = Number(f.fairXmrUsd).toFixed(2);
   const implied = Number(f.impliedXmrUsd).toFixed(2);

@@ -1388,12 +1388,20 @@ func WriteAPIFile(dir, listen string) error {
 	return os.WriteFile(p, b, 0o600)
 }
 
-// fairPrice compares a maker quote to the on-chain XMR/USD feed (a mock
-// AggregatorV3 on Arbitrum Sepolia — there is no official Chainlink XMR/USD
-// on that chain). Returns (nil, nil) when no feed is configured.
+// fairPrice compares a maker quote to the on-chain XMR/USD feed. Returns
+// (nil, nil) when no feed is configured. A mock feed (Arbitrum Sepolia has no
+// official Chainlink XMR/USD) is not a market price: the check is reported
+// as off and nothing is compared or refused.
 func (s *Server) fairPrice(ctx context.Context, asset string, value *big.Int, xmrPico uint64) (*feed.Check, error) {
 	if s.Cfg.XMRUSDFeed.IsZero() || s.eth == nil {
 		return nil, nil
+	}
+	if chaincfg.MockXMRUSDFeed(s.Cfg.XMRUSDFeed.Hex()) {
+		net := s.Cfg.ChainLabel
+		if net == "" {
+			net = "this network"
+		}
+		return &feed.Check{Off: true, Source: "there is no real XMR/USD price feed on " + net}, nil
 	}
 	xmr, err := feed.Read(ctx, s.eth, s.Cfg.XMRUSDFeed)
 	if err != nil {
