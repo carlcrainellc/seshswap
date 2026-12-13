@@ -383,7 +383,9 @@ func (s *Server) fillQuote(ctx context.Context, mq *makerQuote, wantUSDC bool, v
 	s.mu.Unlock()
 	if eng != nil {
 		var te api.TermsError
-		if _, err := api.CheckTerms(ctx, eng, takeLimits(eng.Policy, val, want), terms.D1, terms.D2, terms.MinConfs, terms.XMR, terms.Grace, terms.Premium); errors.As(err, &te) {
+		tp := takeLimits(eng.Policy, val, want)
+		tp.Asset, tp.ETHUSDFeed = offer.Asset, s.Cfg.ETHUSDFeed
+		if _, err := api.CheckTerms(ctx, eng, tp, terms.D1, terms.D2, terms.MinConfs, terms.XMR, terms.Grace, terms.Premium); errors.As(err, &te) {
 			mq.Reason = "its swap terms don't meet this wallet's safety limits: " + err.Error()
 			return
 		}

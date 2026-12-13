@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
+	"github.com/carlcrainellc/seshswap/swapd/internal/feed"
 	"github.com/carlcrainellc/seshswap/swapd/internal/price"
 	"github.com/carlcrainellc/seshswap/swapd/internal/swap"
 	"github.com/carlcrainellc/seshswap/swapd/internal/xmr"
@@ -26,6 +27,9 @@ type Service struct {
 	// AssetDecimals > 0 means the asset is a USD stablecoin with these decimals
 	// (priced at 1 USD); 0 means the native coin (ETH).
 	AssetDecimals int
+	// ETHUSDFeed is the chain's ETH/USD AggregatorV3. A token offer with
+	// PremiumBps needs it: the premium is always paid in ETH (msg.value).
+	ETHUSDFeed eth.Address
 	// MaxExposure caps reserved + locked-unsettled XMR (piconero). 0 means
 	// the default: DefaultExposureSwaps swaps of the offer's maximum size.
 	MaxExposure uint64
@@ -242,10 +246,12 @@ func (m *Maker) quote(ctx context.Context, value *big.Int, owner eth.Address, wa
 	d1, d2 = max(d1, o.D1+swap.ConfirmSecs(confs-min(confs, base), bs)), max(d2, o.D2)
 	grace := max(o.Grace, swap.Grace(pol))
 	premium := new(big.Int)
-	if o.PremiumBps > 0 && o.Asset.IsZero() {
-		if o.WaiveAfter == 0 || owner.IsZero() || m.Engine.CompletedBy(owner) < o.WaiveAfter {
+	if o.PremiumBps > 0 && (o.WaiveAfter == 0 || owner.IsZero() || m.Engine.CompletedBy(owner) < o.WaiveAfter) {
+		if o.Asset.IsZero() {
 			premium.Mul(value, new(big.Int).SetUint64(o.PremiumBps))
 			premium.Div(premium, big.NewInt(10000))
+		} else if premium, err = m.tokenPremium(ctx, value); err != nil {
+			return nil, fmt.Errorf("not quoting: %w", err)
 		}
 	}
 	t := &Terms{Value: value, XMR: xmrAmt, PicoPerUnit: ppu, MarketPerUnit: market, SpreadBps: bps, D1: d1, D2: d2, MinConfs: confs, Grace: grace, BlockSecs: bs,
@@ -258,6 +264,22 @@ func (m *Maker) quote(ctx context.Context, value *big.Int, owner eth.Address, wa
 		t.Registry, t.ListingID = &a, m.Registry.ListingID
 	}
 	return t, nil
+}
+
+// tokenPremium is PremiumBps of a stablecoin value, in wei at the chain's
+// ETH/USD feed. Token swaps lock the premium as native ETH (msg.value).
+func (m *Maker) tokenPremium(ctx context.Context, value *big.Int) (*big.Int, error) {
+	if m.AssetDecimals <= 0 || m.ETHUSDFeed.IsZero() {
+		return nil, errors.New("a premium on a token offer needs assetDecimals (USD stablecoin) and an ETH/USD feed")
+	}
+	l, err := feed.Read(ctx, m.Engine.K.C, m.ETHUSDFeed)
+	if err != nil {
+		return nil, fmt.Errorf("ETH/USD feed: %w", err)
+	}
+	if err := l.Fresh(0, time.Now()); err != nil {
+		return nil, err
+	}
+	return feed.UsdBpsToWei(l, value, m.AssetDecimals, m.Offer.PremiumBps)
 }
 
 func (m *Maker) checkOpenQuotes() error {

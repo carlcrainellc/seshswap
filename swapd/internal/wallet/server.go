@@ -981,7 +981,7 @@ func (s *Server) startSwap(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	pol := eng.Policy
 	tp := takeLimits(pol, val, s.wantConfs())
-	tp.MakerURL, tp.MinXMR, tp.HTTP = makerURL, req.MinXMR, s.http
+	tp.MakerURL, tp.MinXMR, tp.HTTP, tp.ETHUSDFeed = makerURL, req.MinXMR, s.http, s.Cfg.ETHUSDFeed
 	if req.ListingID != 0 {
 		if !s.regEnabled() {
 			writeErr(w, 400, "no registry is configured")

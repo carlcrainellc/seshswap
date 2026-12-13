@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
+	"github.com/carlcrainellc/seshswap/swapd/internal/feed"
 	"github.com/carlcrainellc/seshswap/swapd/internal/keys"
 	"github.com/carlcrainellc/seshswap/swapd/internal/registry"
 	"github.com/carlcrainellc/seshswap/swapd/internal/sesh"
@@ -57,7 +58,7 @@ type Offer struct {
 	RelayFee    *big.Int     `json:"relayFee"`              // deducted from the asset amount by the relayer
 	TTL         int64        `json:"ttl"`                   // seconds the taker has to lock (quote expiry)
 	Grace       uint64       `json:"grace"`                 // intent freeze; 0 = from policy
-	PremiumBps  uint64       `json:"premiumBps"`            // taker premium (native-coin swaps), forfeited on a cancel after our ack
+	PremiumBps  uint64       `json:"premiumBps"`            // taker premium, always locked in ETH (token swaps: converted with the ETH/USD feed), forfeited on a cancel after our ack
 	WaiveAfter  int          `json:"waiveAfter"`            // waive the premium after this many completed swaps with the same taker (0 = never)
 	SpreadBps   uint64       `json:"spreadBps"`             // with a price oracle: maker's spread below the mid price
 	SpreadTiers []SpreadTier `json:"spreadTiers,omitempty"` // optional size-based spreads; replace SpreadBps when set
@@ -371,6 +372,13 @@ type TakeParams struct {
 	MinConfs      uint64 // our own minimum XMR confirmations before marking ready (maker can't lower it)
 	MaxGrace      uint64 // refuse an intent freeze longer than this (default 12 h)
 	MaxPremiumBps uint64 // refuse a premium above this share of the value (default 100 = 1%)
+	// Asset of the swap (Take sets it from the offer). For a token (USD
+	// stablecoin with AssetDecimals, default 6) the premium is in wei, so the
+	// MaxPremiumBps cap is converted with the chain's ETH/USD feed; without a
+	// feed, a token swap accepts no premium.
+	Asset         eth.Address
+	AssetDecimals int
+	ETHUSDFeed    eth.Address
 	MakerID       string // if set (pinned from a signed offer), the quote must be signed by this maker
 	HTTP          *http.Client
 
@@ -479,6 +487,7 @@ func Take(ctx context.Context, e *swap.Engine, p TakeParams) (*swap.Record, erro
 	if err != nil {
 		return nil, err
 	}
+	p.Asset = o.Asset
 	confs, err := CheckTerms(ctx, e, p, resp.D1, resp.D2, resp.MinConfs, resp.XMR, resp.Grace, resp.Premium)
 	if err != nil {
 		return nil, err
@@ -581,6 +590,12 @@ func CheckTerms(ctx context.Context, e *swap.Engine, p TakeParams, d1, d2, minCo
 		pbps = 100
 	}
 	maxPremium := new(big.Int).Div(new(big.Int).Mul(p.Value, new(big.Int).SetUint64(pbps)), big.NewInt(10000))
+	if !p.Asset.IsZero() && premium != nil && premium.Sign() > 0 {
+		maxPremium, err = tokenPremiumCap(ctx, e, p, pbps)
+		if err != nil {
+			return 0, TermsError{"can't check the premium: " + err.Error()}
+		}
+	}
 	minGrace := max(e.Policy.MinGrace, swap.ContractMinGrace)
 	switch {
 	case d1 < p.MinD1 || d2 < p.MinD2:
@@ -598,6 +613,31 @@ func CheckTerms(ctx context.Context, e *swap.Engine, p TakeParams, d1, d2, minCo
 		return 0, TermsError{fmt.Sprintf("premium %v above our limit %v", premium, maxPremium)}
 	}
 	return confs, nil
+}
+
+// tokenPremiumCap is the most premium (wei) a token swap may carry: pbps of
+// the stablecoin value at the ETH/USD feed, plus 5% for a feed update between
+// the maker's quote and this check.
+func tokenPremiumCap(ctx context.Context, e *swap.Engine, p TakeParams, pbps uint64) (*big.Int, error) {
+	if p.ETHUSDFeed.IsZero() {
+		return nil, errors.New("no ETH/USD feed to value a premium on a token swap")
+	}
+	l, err := feed.Read(ctx, e.K.C, p.ETHUSDFeed)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Fresh(0, time.Now()); err != nil {
+		return nil, err
+	}
+	dec := p.AssetDecimals
+	if dec == 0 {
+		dec = 6
+	}
+	c, err := feed.UsdBpsToWei(l, p.Value, dec, pbps)
+	if err != nil {
+		return nil, err
+	}
+	return c.Div(c.Mul(c, big.NewInt(105)), big.NewInt(100)), nil
 }
 
 // TermsError is a maker's terms failing the taker's limits (as opposed to the

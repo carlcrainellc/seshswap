@@ -59,7 +59,7 @@ func TestExposureCapDefaultsFromOffer(t *testing.T) {
 	}
 	eng := &swap.Engine{Role: swap.Maker, Store: st, Policy: swap.DefaultPolicy()}
 	_ = eng.Load()
-	ppu := big.NewInt(30e12) // 30 XMR per ETH
+	ppu := big.NewInt(30e12)                                      // 30 XMR per ETH
 	m := &Maker{Engine: eng, Offer: Offer{Max: big.NewInt(1e17)}} // 0.1 ETH = 3 XMR
 	if got := m.exposureLimit(ppu); got != 12e12 {
 		t.Fatalf("default exposure %d, want 4 x 3 XMR", got)

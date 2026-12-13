@@ -231,6 +231,11 @@ func main() {
 		check(api.CheckSpreadTiers(cfg.Offer.SpreadTiers))
 		cfg.Offer.ChainID, cfg.Offer.Contract, cfg.Offer.XmrNet = cid, cfg.Contract, cfg.XmrNet
 		m := &api.Maker{Offer: *cfg.Offer, Engine: eng, PayoutTo: cfg.PayoutTo}
+		m.ETHUSDFeed = cfg.ETHUSDFeed
+		usdcOffer := !cfg.USDC.IsZero() && cfg.Offer.Asset == cfg.USDC
+		if usdcOffer {
+			m.AssetDecimals = 6 // the chain's USDC; a service section may say otherwise
+		}
 		if ep := cfg.ExitPay; ep != nil {
 			if ep.RefundTo.IsZero() {
 				ep.RefundTo = cfg.PayoutTo
@@ -245,7 +250,10 @@ func main() {
 		check(err)
 		m.Identity = id
 		if sc := cfg.Service; sc != nil {
-			m.AssetDecimals, m.MaxExposure, m.MaxOpenQuotes, m.Endpoints = sc.AssetDecimals, sc.MaxExposure, sc.MaxOpenQuotes, sc.Endpoints
+			m.MaxExposure, m.MaxOpenQuotes, m.Endpoints = sc.MaxExposure, sc.MaxOpenQuotes, sc.Endpoints
+			if sc.AssetDecimals != 0 || !usdcOffer {
+				m.AssetDecimals = sc.AssetDecimals
+			}
 			m.QuotesPerMinute, m.SwapsPerMinute = sc.QuotesPerMin, sc.SwapsPerMin
 			if sc.LivePrice {
 				m.Oracle = price.New(price.Config{MinSources: sc.MinSources, MaxDeviation: sc.MaxDeviation, MaxJump: sc.MaxJump,
