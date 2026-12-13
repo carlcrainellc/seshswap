@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -72,6 +73,8 @@ func main() {
 			os.Exit(sysdns.RunHelper(os.Args[2:]))
 		case srouter.GuardArg:
 			srouter.RunGuard(os.Args[2:])
+		case routerWatchArg:
+			os.Exit(routerWatchMain(os.Args[2:]))
 		case "setup-router":
 			os.Exit(setupRouter())
 		case "check":
@@ -79,7 +82,8 @@ func main() {
 			pauseIfOwnConsole(true)
 			os.Exit(code)
 		case "stop":
-			os.Exit(stopRunning(dataDirFromArgs(os.Args[2:])))
+			dir, now := stopArgs(os.Args[2:])
+			os.Exit(stopRunning(dir, now))
 		case "open":
 			os.Exit(openRunning(dataDirFromArgs(os.Args[2:])))
 		case "version", "--version", "-version":
@@ -104,10 +108,83 @@ func bundleDir() string {
 }
 
 func dataDirFromArgs(args []string) string {
+	d, _ := stopArgs(args)
+	return d
+}
+
+// stopArgs reads the options of `seshswap stop` and `seshswap open`: -data DIR, and -now (quit
+// even with a swap open).
+func stopArgs(args []string) (dir string, now bool) {
 	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
 	d := fs.String("data", defaultDataDir(), "data directory")
+	n := fs.Bool("now", false, "quit now, even with a swap open")
+	fs.SetOutput(io.Discard)
 	_ = fs.Parse(args)
-	return *d
+	return *d, *n
+}
+
+// tolerantWriter passes writes on but never reports an error: the window's pipe breaks when the
+// window is closed, and the log file must keep getting lines.
+type tolerantWriter struct{ w io.Writer }
+
+func (t tolerantWriter) Write(p []byte) (int, error) {
+	_, _ = t.w.Write(p)
+	return len(p), nil
+}
+
+// countOpen is open(), or -1 if it takes longer than limit.
+func countOpen(open func() int, limit time.Duration) int {
+	c := make(chan int, 1)
+	go func() { c <- open() }()
+	select {
+	case n := <-c:
+		return n
+	case <-time.After(limit):
+		return -1
+	}
+}
+
+// superviseQuit handles quit requests. With no open swap it cancels the program's context at once.
+// With one it asks background(n) to keep going: if that works (Windows), the program stays up until
+// open() reports no open swap, checked every poll; if not, it quits as before. A quit request that
+// says now ends the program regardless.
+func superviseQuit(ctx context.Context, cancel context.CancelFunc, req <-chan bool, open func() int, background func(n int) bool, poll time.Duration) {
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	inBackground := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-req:
+			if inBackground && !now {
+				continue
+			}
+			n := 0
+			if !now {
+				// The wallet's lock may be busy for a while; if it is, don't risk a swap.
+				if n = countOpen(open, 2*time.Second); n < 0 {
+					n = 1
+				}
+			}
+			if n == 0 {
+				cancel()
+				return
+			}
+			if !background(n) {
+				cancel()
+				return
+			}
+			log.Printf("quit requested with %d open swap(s); finishing in the background", n)
+			inBackground = true
+		case <-t.C:
+			if inBackground && countOpen(open, 2*time.Second) == 0 {
+				log.Print("no open swaps left; quitting")
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func run() int {
@@ -115,6 +192,7 @@ func run() int {
 	data := flag.String("data", "", "data directory (default "+defaultDataDir()+")")
 	listen := flag.String("listen", "", "page address, 127.0.0.1:port (default 127.0.0.1:7676)")
 	noBrowser := flag.Bool("no-browser", false, "don't open the browser; just print the address")
+	engineOf := flag.Int("engine-of", 0, "internal: run as the background part of the window with this process id (Windows)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "SeshSwap %s (testnet)\n\n%s\nOptions:\n", version, usage)
 		flag.PrintDefaults()
@@ -125,6 +203,13 @@ func run() int {
 	if dir == "" {
 		dir = defaultDataDir()
 	}
+	if *engineOf == 0 {
+		// Windows: the window is a thin front for a copy of this program that has no console, so
+		// closing the window doesn't end a swap that is still open (see front_windows.go).
+		if code, ok := runFront(dir); ok {
+			return code
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "seshswap:", err)
 		return 1
@@ -132,7 +217,7 @@ func run() int {
 	logf, err := os.OpenFile(filepath.Join(dir, "logs", "seshswap.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err == nil {
 		defer logf.Close()
-		log.SetOutput(io.MultiWriter(os.Stderr, logf))
+		log.SetOutput(io.MultiWriter(tolerantWriter{os.Stderr}, logf))
 	}
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("seshswap: ")
@@ -199,10 +284,58 @@ func run() int {
 	}
 
 	platformRouter(&cfg, bdir)
+	// Windows: start Rusty's Session Router service now, stop it when we quit.
+	stopRouter := startRouterLife(&cfg, dir)
+	defer stopRouter()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-	watchStop(ctx, filepath.Join(dir, "stop-request"), stop)
+	// Quitting (Ctrl-C, closing the window, `seshswap stop`) goes through superviseQuit: with no
+	// open swap it ends the program; with one, Windows keeps the wallet and router running in the
+	// background until the swap is finished.
+	ctx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+	quitReq := make(chan bool, 8) // true: quit now, even with a swap open
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case sig := <-sigs:
+				log.Printf("quit requested (%v)", sig)
+				select {
+				case quitReq <- false:
+				default:
+				}
+			}
+		}
+	}()
+	watchStop(ctx, filepath.Join(dir, "stop-request"), func(now bool) {
+		select {
+		case quitReq <- now:
+		default:
+		}
+	})
+	var srv atomic.Pointer[wallet.Server]
+	defer leaveBackground()
+	go superviseQuit(ctx, cancelApp, quitReq, func() int {
+		if s := srv.Load(); s != nil {
+			return s.OpenSwaps()
+		}
+		return 0
+	}, func(n int) bool {
+		return enterBackground(n, dir)
+	}, 3*time.Second)
+	if *engineOf > 0 {
+		// The window ended (closed, killed, Ctrl-C): quit as if asked to.
+		watchParent(*engineOf, func() {
+			select {
+			case quitReq <- false:
+			default:
+			}
+		})
+	}
 
 	// Monero: the bundled monero-wallet-rpc, unless the config points at one.
 	var mon *moneroRPC
@@ -255,6 +388,7 @@ func run() int {
 	cfg.AppVersion = version
 	consoleTitle("SeshSwap Testnet " + version)
 	s := wallet.NewServer(cfg.Config)
+	srv.Store(s)
 	if err := wallet.WriteAPIFile(cfg.DataDir, cfg.Listen); err != nil {
 		log.Print(err)
 	}
@@ -275,7 +409,7 @@ func run() int {
 		fmt.Println()
 		fmt.Println("SeshSwap is running. Open it with this link (works once; run `seshswap open` for a new one):")
 		fmt.Println("  " + link)
-		fmt.Println("Keep this running while you use the wallet. Ctrl-C (or `seshswap stop`) quits.")
+		fmt.Println("Keep this running while you use the wallet. Ctrl-C (or `seshswap stop`) quits; with a swap open it finishes the swap in the background first.")
 		if open {
 			openBrowser(link)
 		}

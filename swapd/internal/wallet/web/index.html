@@ -644,6 +644,7 @@ function confirmSwap() {
       ${rateBox(q)}
       ${fairPriceBox(q)}
       <p class="lead">This is the binding approval. After you confirm, your ${esc(q.asset||"ETH")} is locked in the contract until the swap finishes or is refunded.</p>
+      <div class="banner" data-testid="shutdown-warning-confirm">${esc(keepOnNote())}</div>
       <div class="refund">${q.estReadySecs ? `Swap done in about ${Math.round(q.estReadySecs/60)} minutes.${confsLine(q)} ` : ""}If something goes wrong, your ${esc(q.asset||"ETH")} is returned automatically.</div>
       <div class="warnbox">Test only. Not audited.</div>
       ${err()}
@@ -655,6 +656,15 @@ function confirmSwap() {
   `, {nav:"swap"});
 }
 
+// keepOnNote is the plain warning shown while a swap is open and before one is started.
+function keepOnNote() {
+  const win = /Windows/.test(navigator.userAgent);
+  return (win
+    ? "You can close SeshSwap: it finishes the swap in the background and closes by itself (look for its icon near the clock). "
+    : "Keep SeshSwap open until the swap finishes. ")
+    + "Shutting down or restarting the computer before the swap finishes can lose coins. If that happens, open SeshSwap again to continue.";
+}
+
 function progress() {
   const s = state.swap || {};
   return shell(`
@@ -663,6 +673,7 @@ function progress() {
       <p class="status-lg" data-testid="status">${esc(s.status||"Loading…")}</p>
       <p class="lead">${esc(s.valueLabel||((s.valueEth||"")+" ETH"))} → ${esc(s.xmr||"")} XMR</p>
       ${s.refundLine ? `<div class="refund" data-testid="refund">${esc(s.refundLine)}</div>` : ""}
+      ${["done","refunded"].includes(s.phase) ? "" : `<div class="banner" data-testid="shutdown-warning">${esc(keepOnNote())}</div>`}
       <ul class="timeline">
         ${[["negotiated","Quote agreed"],["locking","Locking "+(s.asset||"ETH")],["locked","Waiting for XMR"],["readying","Confirmations in"],["ready","Finishing"],["sweeping","Sending XMR to you"],["done","Done"],["cancelling","Refund started"],["refunding","Refunding"],["refunded","Refunded"]].map(([p,l]) =>
           `<li class="${s.phase===p||(s.phase==="done"&&p==="done")?"on":""}">${l}</li>`).join("")}

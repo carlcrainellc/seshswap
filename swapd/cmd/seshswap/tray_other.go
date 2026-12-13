@@ -1,0 +1,8 @@
+//go:build !windows
+
+package main
+
+// enterBackground: on Linux, quitting always stops the wallet and its router.
+func enterBackground(n int, dir string) bool { return false }
+
+func leaveBackground() {}

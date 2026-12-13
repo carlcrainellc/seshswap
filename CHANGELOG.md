@@ -17,6 +17,19 @@
 - USDC offers quote the taker premium (converted through the ETH/USD feed).
 - The fair price check is off on networks whose XMR/USD feed is a mock, and
   the wallet says so instead of showing a number.
+- Windows: Rusty's Session Router service now runs only while SeshSwap is open.
+  SeshSwap starts it when it opens and stops it when it quits; setup installs it
+  as a start-on-demand service with no restart actions, and resets a service
+  that 0.1.9 set to delayed automatic start. If SeshSwap is killed or crashes, a
+  small helper process stops the service. After a reboot the service stays
+  stopped until SeshSwap is opened, and open swaps carry on from there.
+- Windows: quitting SeshSwap with a swap open no longer stops the swap. SeshSwap
+  shows a notice and a tray icon, keeps the wallet and the router running in
+  the background, and quits by itself once the last open swap is finished. With
+  no open swap it quits at once. `seshswap stop -now` quits regardless.
+- The swap screens say that shutting down the computer before a swap finishes
+  can lose coins. The Windows account that installed Rusty, or
+  an administrator, can start and stop it.
 
 ## 0.1.9 — 7 December 2026
 

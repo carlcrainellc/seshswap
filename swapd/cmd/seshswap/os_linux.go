@@ -67,7 +67,7 @@ func moneroStarted(*exec.Cmd) {}
 func stopChild(p *os.Process) { _ = p.Signal(syscall.SIGTERM) }
 
 // watchStop: `seshswap stop` sends SIGTERM on Linux, which ctx already handles.
-func watchStop(context.Context, string, func()) {}
+func watchStop(context.Context, string, func(bool)) {}
 
 // pauseIfOwnConsole: a Linux terminal stays open by itself.
 func pauseIfOwnConsole(bool) {}
@@ -98,7 +98,7 @@ func openBrowser(u string) {
 	fmt.Println("Open this address in your browser: " + u)
 }
 
-func stopRunning(dir string) int {
+func stopRunning(dir string, _ bool) int {
 	b, err := os.ReadFile(filepath.Join(dir, "seshswap.pid"))
 	if err != nil {
 		fmt.Println("SeshSwap isn't running.")

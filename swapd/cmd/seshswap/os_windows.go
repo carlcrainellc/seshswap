@@ -7,6 +7,8 @@ package main
 // and handles DNS for exits, so the wallet doesn't switch DNS here. Data goes
 // in %LOCALAPPDATA%\SeshSwap; monero-wallet-rpc is tied to SeshSwap with a
 // job object; `seshswap stop` asks the running copy to quit through a file.
+// Rusty's service is started when SeshSwap opens and stopped when it quits
+// (routerlife_windows.go).
 // Build: GOOS=windows CGO_ENABLED=0 (scripts/package-windows.sh).
 
 import (
@@ -76,22 +78,12 @@ func platformRouter(cfg *config, _ string) {
 		// installed Rusty may (setup grants it start, stop and query on it).
 		wallet.RouterServiceCtl = rustyService{}
 	}
-	if cfg.Transport == "direct" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, err := (&exits.RouterRPC{Endpoint: cfg.ExitRouterRPC}).Version(ctx)
-	cancel()
-	if err != nil {
-		fmt.Println(rustyLabel + " isn't answering at " + cfg.ExitRouterRPC + ".")
-		fmt.Println("Private swaps and exits need it. Install it with SeshSwap-setup.exe (or rusty-setup.exe),")
-		fmt.Println("or start it from an admin PowerShell:  sc.exe start RustySessionRouter")
-		fmt.Println("Balances and Get test coins work without it.")
-	}
 }
 
-func moneroProcAttr(cmd *exec.Cmd) { // own process group: Ctrl-C reaches us first and we stop it
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+// moneroProcAttr: own process group (Ctrl-C reaches us first and we stop it) and its own hidden
+// console, so closing SeshSwap's window doesn't end it while SeshSwap finishes a swap.
+func moneroProcAttr(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
 
 // moneroStarted puts monero-wallet-rpc in a job object that is closed when
@@ -144,7 +136,8 @@ func openBrowser(u string) {
 
 // watchStop: `seshswap stop` writes a stop-request file in the data dir; the
 // running copy quits as on Ctrl-C (unmaps an exit, stops monero-wallet-rpc).
-func watchStop(ctx context.Context, file string, stop func()) {
+// The file says "now" when the quit must not wait for an open swap.
+func watchStop(ctx context.Context, file string, stop func(now bool)) {
 	_ = os.Remove(file)
 	go func() {
 		t := time.NewTicker(500 * time.Millisecond)
@@ -155,36 +148,47 @@ func watchStop(ctx context.Context, file string, stop func()) {
 				return
 			case <-t.C:
 			}
+			b, _ := os.ReadFile(file)
 			if os.Remove(file) == nil {
-				log.Print("stop requested")
-				stop()
-				return
+				now := strings.TrimSpace(string(b)) == "now"
+				log.Printf("stop requested (now: %v)", now)
+				stop(now)
 			}
 		}
 	}()
 }
 
-// stopRunning asks a running SeshSwap to quit and waits up to 30 s for it.
-func stopRunning(dir string) int {
+// stopRunning asks a running SeshSwap to quit and waits up to 45 s for it. With a swap open the
+// wallet keeps running in the background until the swap is finished, unless now is set.
+func stopRunning(dir string, now bool) int {
 	b, err := os.ReadFile(filepath.Join(dir, "seshswap.pid"))
 	pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || perr != nil || pid <= 0 || !processIsSeshSwap(pid) {
 		fmt.Println("SeshSwap isn't running.")
 		return 0
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stop-request"), []byte("stop\n"), 0o600); err != nil {
+	req := "stop\n"
+	if now {
+		req = "now\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stop-request"), []byte(req), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "seshswap stop:", err)
 		return 1
 	}
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 450; i++ {
 		if !processIsSeshSwap(pid) {
 			fmt.Println("SeshSwap stopped.")
 			return 0
 		}
 		// It unmaps an exit (up to 10 s if the router is slow) and stops
 		// monero-wallet-rpc, which saves the wallet first (up to 15 s), so
-		// 30 s covers a normal quit.
+		// stops Rusty's service (a few seconds), so 45 s covers a normal quit.
 		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(dir, openSwapsFile)); err == nil && !now {
+		fmt.Println("SeshSwap has a swap open, so it is finishing it in the background and will quit when it is done.")
+		fmt.Println("To quit now anyway (this can lose coins): seshswap stop -now")
+		return 0
 	}
 	fmt.Println("SeshSwap is still stopping.")
 	return 0
@@ -236,7 +240,7 @@ func check() int {
 	switch {
 	case err != nil:
 		fmt.Printf("%-18s not answering at %s: %v\n", "session router", rustyRPC, err)
-		fmt.Println("                   install Rusty (SeshSwap-setup.exe) or: sc.exe start RustySessionRouter (admin)")
+		fmt.Println("                   it runs only while SeshSwap is open; install Rusty (SeshSwap-setup.exe) if it's missing")
 		bad++
 	case rr.SupportsExits(ctx) != nil:
 		fmt.Printf("%-18s %s, but it can't map exits: %v\n", "session router", v, rr.SupportsExits(ctx))

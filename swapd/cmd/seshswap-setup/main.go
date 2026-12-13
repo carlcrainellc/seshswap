@@ -77,7 +77,7 @@ func main() {
 func run() (quiet bool, err error) { // quiet: don't wait for Enter
 	dir := flag.String("dir", filepath.Join(os.Getenv("ProgramFiles"), "SeshSwap"), "where to install the wallet")
 	rustyDir := flag.String("rusty-dir", `C:\Rusty`, "where to install Rusty if it isn't installed yet")
-	noStart := flag.Bool("no-start", false, "don't start Rusty's service at the end")
+	noStart := flag.Bool("no-start", false, "don't start Rusty's service once to read its .sesh address (a new install only)")
 	q := flag.Bool("quiet", false, "no questions, no 'Press Enter'")
 	uninstall := flag.Bool("uninstall", false, "remove the SeshSwap program and its Start menu entry (keeps Rusty and your wallet data)")
 	flag.Parse()
@@ -122,10 +122,6 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		fmt.Printf("Rusty is already installed (%s). Updating it to %s; its key stays.\n", at, rustyVersion)
 		rusty = at
 		if err := installRusty(rusty); err != nil {
-			// rusty-setup stopped the service for its update; don't leave it stopped.
-			if !*noStart {
-				_ = startService(m)
-			}
 			return *q, err
 		}
 	} else if err := installRusty(rusty); err != nil {
@@ -135,10 +131,6 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 	fmt.Printf("\nInstalling SeshSwap into %s…\n", *dir)
 	n, err := unpackWallet(*dir)
 	if err != nil {
-		// Rusty was stopped for its update; don't leave it that way.
-		if !*noStart {
-			_ = startService(m)
-		}
 		if strings.Contains(err.Error(), "virus or potentially unwanted") {
 			err = fmt.Errorf("%v\nWindows Security blocked that file (it often flags monero-wallet-rpc.exe). Allow it under Windows Security > Protection history, then run setup again", err)
 		}
@@ -155,30 +147,33 @@ func run() (quiet bool, err error) { // quiet: don't wait for Enter
 		fmt.Println("Added SeshSwap Testnet to the Start menu.")
 	}
 
-	// Make the router come back by itself after a reboot or a crash.
-	if err := configureAutostart(m); err != nil {
-		fmt.Println("Couldn't set Rusty's service to start automatically:", err)
-		fmt.Println("After a restart you can start it from SeshSwap's Restart router button, or in an admin PowerShell: sc.exe config RustySessionRouter start= delayed-auto")
+	// The router runs only while SeshSwap is open: SeshSwap starts and stops the service.
+	// Start on demand, no restart actions (an upgrade from 0.1.9 resets its delayed automatic start).
+	if err := configureOnDemand(m); err != nil {
+		fmt.Println("Couldn't set Rusty's service to start on demand:", err)
+		fmt.Println("Set it in an admin PowerShell: sc.exe config RustySessionRouter start= demand")
 	} else {
-		fmt.Println("Rusty's service now starts by itself after Windows starts, and restarts if it stops.")
+		fmt.Println("Rusty's service starts when SeshSwap opens and stops when it closes.")
 	}
 
-	// Start the service now so the wallet finds it; one that was already
-	// running (an earlier install) is fine.
-	if !*noStart {
+	// A first start makes Rusty's key and its .sesh address, so a new install starts the
+	// service once to read it. Either way setup leaves the service stopped.
+	if !*noStart && rustyAddress(rusty, false) == "" {
 		if err := startService(m); err != nil {
 			fmt.Println("Couldn't start Rusty's service:", err)
-			fmt.Println("Start it later in an admin PowerShell: sc.exe start RustySessionRouter")
-		} else {
-			fmt.Println("\nRusty's Session Router service is running.")
 		}
 	}
-	if a := rustyAddress(rusty); a != "" {
+	addr := rustyAddress(rusty, true)
+	if err := stopServiceNow(m); err != nil {
+		fmt.Println("Couldn't stop Rusty's service:", err)
+		fmt.Println("Stop it in an admin PowerShell: sc.exe stop RustySessionRouter")
+	}
+	if a := addr; a != "" {
 		fmt.Println("\nThis PC's .sesh address (exit time is bought for it; give it to an exit operator to be allowed in):")
 		fmt.Println("  " + a)
 	}
 	fmt.Println("\nDone. Open SeshSwap Testnet from the Start menu. Your browser shows the wallet;")
-	fmt.Println("keep the SeshSwap window open while you use it.")
+	fmt.Println("keep the SeshSwap window open while you use it; the private connection (Rusty) runs only while it is open.")
 	return *q, nil
 }
 
@@ -266,7 +261,7 @@ func stopRunningWallet(dir string) error {
 		}
 		if i == 0 {
 			fmt.Println("SeshSwap is running; asking it to quit (this unmaps an exit)…")
-			_ = exec.Command(exe, "stop").Run()
+			_ = exec.Command(exe, "stop", "-now").Run()
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -344,12 +339,37 @@ func startService(m *mgr.Mgr) error {
 	return errors.New("it didn't report running within 30 s")
 }
 
+// stopServiceNow stops Rusty's service if it is running and waits up to 30 s for it to stop.
+func stopServiceNow(m *mgr.Mgr) error {
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	if st, err := s.Query(); err == nil && st.State == svc.Stopped {
+		return nil
+	}
+	if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+		return err
+	}
+	for i := 0; i < 60; i++ {
+		if st, err := s.Query(); err == nil && st.State == svc.Stopped {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return errors.New("it didn't stop within 30 s")
+}
+
 // rustyAddress is this PC's client .sesh address, as Rusty wrote it (a few
-// seconds after its service first starts).
-func rustyAddress(dir string) string {
+// seconds after its service first starts). With wait false it only looks once.
+func rustyAddress(dir string, wait bool) string {
 	for i := 0; i < 10; i++ {
 		if b, err := os.ReadFile(filepath.Join(dir, "my-client-address.txt")); err == nil && len(b) > 0 {
 			return strings.TrimSpace(string(b))
+		}
+		if !wait {
+			break
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
