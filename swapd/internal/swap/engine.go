@@ -245,6 +245,10 @@ type Engine struct {
 	CrashAfterIntent func(kind string) bool
 	// OnLocked (taker) is called after the lock is mined, to tell the maker the tx hash.
 	OnLocked func(id, makerURL string, tx eth.Hash)
+	// BeforeRefund (taker, optional) runs before a refund is signed, on the
+	// step's own copy of the record (it must not call Update). It returns nil
+	// once the refund may go out; an error makes the refund wait. See refund.
+	BeforeRefund func(ctx context.Context, r *Record, now uint64) error
 	// Daemon is monerod, used to measure mean block time (required when
 	// building or checking windows, unless AssumeBlockSecs is set) and reorg depth.
 	Daemon *xmr.Daemon
@@ -302,6 +306,10 @@ func cloneRecord(r *Record) (*Record, error) {
 	}
 	return c, nil
 }
+
+// Notef appends a line to r's log, for hooks that run inside a step
+// (BeforeRefund) and so cannot use Note.
+func (e *Engine) Notef(r *Record, f string, a ...any) { e.logf(r, f, a...) }
 
 func (e *Engine) logf(r *Record, f string, a ...any) {
 	msg := fmt.Sprintf(f, a...)

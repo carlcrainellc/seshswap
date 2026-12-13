@@ -3,6 +3,7 @@ package swap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"time"
 
@@ -225,7 +226,21 @@ func (e *Engine) stepTaker(ctx context.Context, r *Record, head *eth.Head) error
 
 // refund reveals our key share. deadline = the cancel intent's deadline (the
 // maker is frozen until then), or 0 when the maker can never act again.
+//
+// BeforeRefund runs first (the wallet uses it to slash an unacknowledged
+// registry commitment, which the registry refuses once the swap is refunded).
+// While it returns an error the refund waits. With a deadline, the refund
+// goes out anyway once less than twice the margin is left: the swap's funds
+// come before the penalty.
 func (e *Engine) refund(ctx context.Context, r *Record, now, deadline uint64) error {
+	if e.BeforeRefund != nil {
+		if err := e.BeforeRefund(ctx, r, now); err != nil {
+			if deadline == 0 || now+2*e.Policy.Margin < deadline {
+				return fmt.Errorf("refund waits: %w", err)
+			}
+			e.logf(r, "refunding before the registry step finished, to stay inside the cancel window: %v", err)
+		}
+	}
 	my, err := keys.ScalarFromHex(r.MySpend)
 	if err != nil {
 		return err

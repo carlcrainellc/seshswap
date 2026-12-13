@@ -59,8 +59,14 @@ the cap and penalty checks.
   XMR lock is sent. Anyone can run another watchtower with the same signed ack.
 - If the attest deadline passes with no ack, and the V3 swap is not READY,
   CLAIMED or REFUNDED, and the taker did not cancel before the deadline,
-  anyone can call `slash(swapId)`. The penalty goes to the taker. The wallet
-  does this itself, before it refunds.
+  anyone can call `slash(swapId)`. The penalty goes to the taker. The contract
+  refuses a slash once the swap is REFUNDED, so the wallet does not sign a
+  refund while the commitment is still slashable: it sends the slash first.
+  The refund goes ahead without a slash when there is nothing to slash
+  (acked, released, already slashed, never recorded, or cancelled before the
+  deadline). A refund after a cancel also goes ahead when less than twice the
+  safety margin is left before the cancel deadline, since the swap's funds
+  come before the penalty.
 - XmrSwapV3 refuses a cancel for the first 20 minutes after the lock (its
   lock-in window). With the default attest window (10 minutes) any cancel
   therefore comes after the deadline, so a real no-show stays slashable.
@@ -151,6 +157,6 @@ to start if the key does not own the listing or the listing isn't a maker.
 - The configured single maker stays as a fallback when no bonded maker gives
   a usable quote.
 - After the lock the wallet records the commitment, watches for the ack, and
-  slashes on a miss. The swap itself (claim/refund) does not depend on any of
-  this.
+  slashes on a miss. A refund waits for that slash (see above); the claim does
+  not depend on any of this.
 - Directory screen: search all listings by text or tag.

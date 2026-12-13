@@ -442,8 +442,9 @@ func (s *Server) registryMakerForSwap(ctx context.Context, id uint64) (*registry
 // ---------------------------------------------------------------- after the lock
 
 // regLoop records each maker commitment on-chain right after our ETH lock,
-// and slashes the maker's penalty to us if it never acks in time. Swap
-// safety does not depend on it: the refund path is the same either way.
+// and slashes the maker's penalty to us if it never acks in time. The
+// refund itself also waits for that slash (see slashBeforeRefund), because
+// the registry refuses a slash once the swap is refunded.
 func (s *Server) regLoop(ctx context.Context, eng *swap.Engine, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -516,8 +517,16 @@ func (s *Server) regStep(ctx context.Context, eng *swap.Engine, rec *swap.Record
 			upd(func(l *swap.RegLink) { l.Skipped, l.LastError = true, "refunded before the penalty was claimed" })
 			return
 		}
+		// slashMu is released before any Update: the refund hook holds the
+		// swap's writer lock while it waits for slashMu.
+		s.slashMu.Lock()
+		if cs, err := rc.Commit(ctx, rec.SwapID); err != nil || cs.Stage != registry.CommitOpen {
+			s.slashMu.Unlock()
+			return // the refund step slashed it, or the maker acked
+		}
 		reg := l.Registry
 		r, err := eng.K.C.SendAndWait(ctx, eng.EthKey, &reg, nil, registry.EncodeSlash(rec.SwapID))
+		s.slashMu.Unlock()
 		if err != nil {
 			upd(func(l *swap.RegLink) { l.Tries++; l.LastError = err.Error() })
 			return
@@ -565,6 +574,83 @@ func (s *Server) regStep(ctx context.Context, eng *swap.Engine, rec *swap.Record
 		}
 	})
 	eng.Note(rec.ID, "recorded the maker's bonded commitment in the registry (tx "+r.TxHash.Hex()+")")
+}
+
+// slashable mirrors SeshRegistry.slash for an OPEN commitment: no slash once
+// the swap is READY, CLAIMED or REFUNDED, or when the taker's cancel came
+// before attestBy (cancel time = intent deadline - grace).
+func slashable(st *eth.State, attestBy, grace uint64) bool {
+	switch st.Stage {
+	case eth.StatusReady, eth.StatusClaimed, eth.StatusRefunded:
+		return false
+	case eth.StatusCancelling:
+		return st.Deadline < grace || st.Deadline-grace >= attestBy
+	}
+	return true
+}
+
+// slashBeforeRefund is the taker engine's BeforeRefund hook. The registry
+// refuses a slash once the swap is refunded, so a refund must not be signed
+// while the maker's commitment is still slashable. It returns nil when there
+// is nothing to slash (no commitment, acked, released, already slashed, or
+// cancelled before attestBy) or once a slash transaction has been sent, and
+// an error while the refund should wait.
+func (s *Server) slashBeforeRefund(ctx context.Context, eng *swap.Engine, r *swap.Record, now uint64) error {
+	l := r.Registry
+	if l == nil || r.Swap == nil || l.Acked || l.Released || l.Slashed || l.SlashTx != (eth.Hash{}) {
+		return nil
+	}
+	s.slashMu.Lock()
+	defer s.slashMu.Unlock()
+	rc := &registry.Client{C: eng.K.C, Addr: l.Registry}
+	cs, err := rc.Commit(ctx, r.SwapID)
+	if err != nil {
+		return fmt.Errorf("reading the maker's registry commitment: %w", err)
+	}
+	switch cs.Stage {
+	case registry.CommitNone:
+		return nil
+	case registry.CommitAcked:
+		l.Committed, l.Acked = true, true
+		return nil
+	case registry.CommitReleased:
+		l.Committed, l.Released = true, true
+		return nil
+	case registry.CommitSlashed:
+		l.Committed, l.Slashed = true, true
+		return nil
+	}
+	st, err := eng.K.State(ctx, r.SwapID)
+	if err != nil {
+		return err
+	}
+	if !slashable(st, cs.AttestBy, r.Swap.Grace) {
+		return nil
+	}
+	if now < cs.AttestBy {
+		return errors.New("the maker's acknowledgement deadline has not passed yet")
+	}
+	reg := l.Registry
+	rcpt, err := eng.K.C.SendAndWait(ctx, eng.EthKey, &reg, nil, registry.EncodeSlash(r.SwapID))
+	switch {
+	case err == nil:
+		l.Slashed, l.SlashTx = true, rcpt.TxHash
+		eng.Notef(r, "the maker never acknowledged in time: its registry penalty was paid to you (tx %s)", rcpt.TxHash.Hex())
+		return nil
+	case rcpt != nil:
+		// Sent and mined, but reverted: the registry itself refused it.
+		l.SlashTx, l.LastError = rcpt.TxHash, "slash reverted"
+		eng.Notef(r, "registry slash reverted (tx %s); refunding", rcpt.TxHash.Hex())
+		return nil
+	case strings.Contains(strings.ToLower(err.Error()), "revert"):
+		// The node's simulation says the registry would refuse it.
+		l.LastError = err.Error()
+		eng.Notef(r, "the registry would refuse a slash (%v); refunding", err)
+		return nil
+	}
+	l.Tries++
+	l.LastError = err.Error()
+	return fmt.Errorf("slashing the maker's penalty: %w", err)
 }
 
 // regView is the swap screen's registry line.

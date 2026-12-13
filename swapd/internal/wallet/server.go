@@ -94,6 +94,7 @@ type Server struct {
 	sess  sessions
 
 	mu       sync.Mutex
+	slashMu  sync.Mutex // one registry slash at a time (regLoop and the refund hook)
 	vault    *Vault
 	eng      *swap.Engine
 	eth      *eth.Client
@@ -1224,6 +1225,9 @@ func (s *Server) attach(v *Vault, password string) error {
 			Role: swap.Taker, Store: v.Store, K: k, EthKey: v.Keys.EthKey,
 			Wallet: xw, MainWal: s.Cfg.MainWallet, XmrNet: s.Cfg.XmrNet,
 			Relayers: s.Cfg.Relayers, Policy: pol, OnLocked: api.NotifyLocked,
+		}
+		eng.BeforeRefund = func(ctx context.Context, r *swap.Record, now uint64) error {
+			return s.slashBeforeRefund(ctx, eng, r, now)
 		}
 		if s.Cfg.XmrDaemonRPC != "" {
 			eng.Daemon = xmr.NewDaemon(s.Cfg.XmrDaemonRPC)
