@@ -141,6 +141,11 @@ func (m *Maker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, d)
 	case r.Method == "GET" && r.URL.Path == "/v1/quote":
+		if ql, _ := m.limiters(); !ql.allow(clientKey(r)) {
+			m.count("rate_limited")
+			writeJSON(w, 429, map[string]string{"error": "too many quote requests; try again in a minute"})
+			return
+		}
 		v, ok := new(big.Int).SetString(r.URL.Query().Get("value"), 10)
 		if !ok {
 			writeJSON(w, 400, map[string]string{"error": "value (base units) required"})
@@ -166,6 +171,11 @@ func (m *Maker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && r.URL.Path == "/metrics":
 		m.metrics(w, r)
 	case r.Method == "POST" && r.URL.Path == "/v1/swaps":
+		if _, sl := m.limiters(); !sl.allow(clientKey(r)) {
+			m.count("rate_limited")
+			writeJSON(w, 429, map[string]string{"error": "too many swap requests; try again in a minute"})
+			return
+		}
 		var req SwapRequest
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -263,7 +273,7 @@ func (m *Maker) newSwap(ctx context.Context, q *SwapRequest) (*SwapResponse, err
 		m.count("quote_rejected")
 		return nil, err
 	}
-	if err := m.checkExposure(xmrAmt); err != nil {
+	if err := m.checkExposure(xmrAmt, terms.PicoPerUnit); err != nil {
 		m.count("quote_rejected")
 		return nil, err
 	}

@@ -84,11 +84,13 @@ type ServiceConfig struct {
 	MaxJump       float64  `json:"maxJump"`      // e.g. 0.10
 	MinXmrPerEth  float64  `json:"minXmrPerEth"` // sanity range
 	MaxXmrPerEth  float64  `json:"maxXmrPerEth"`
-	AssetDecimals int      `json:"assetDecimals"` // >0: asset is a USD stablecoin with these decimals
-	MaxExposure   uint64   `json:"maxExposure"`   // piconero across all unfinished swaps (0 = no limit)
-	MaxOpenQuotes uint64   `json:"maxOpenQuotes"` // concurrent MNegotiated quotes (0 = no limit)
-	Endpoints     []string `json:"endpoints"`     // advertised in the signed offer document
-	PriceEvery    string   `json:"priceEvery"`    // refresh period (default 30s)
+	AssetDecimals int      `json:"assetDecimals"`   // >0: asset is a USD stablecoin with these decimals
+	MaxExposure   uint64   `json:"maxExposure"`     // piconero across all unfinished swaps (0 = 4 swaps of the offer max)
+	MaxOpenQuotes uint64   `json:"maxOpenQuotes"`   // concurrent MNegotiated quotes (0 = 5)
+	QuotesPerMin  int      `json:"quotesPerMinute"` // per client, GET /v1/quote (0 = 30, negative = no limit)
+	SwapsPerMin   int      `json:"swapsPerMinute"`  // per client, POST /v1/swaps (0 = 6, negative = no limit)
+	Endpoints     []string `json:"endpoints"`       // advertised in the signed offer document
+	PriceEvery    string   `json:"priceEvery"`      // refresh period (default 30s)
 }
 
 // production chains this prototype refuses unless explicitly overridden
@@ -244,6 +246,7 @@ func main() {
 		m.Identity = id
 		if sc := cfg.Service; sc != nil {
 			m.AssetDecimals, m.MaxExposure, m.MaxOpenQuotes, m.Endpoints = sc.AssetDecimals, sc.MaxExposure, sc.MaxOpenQuotes, sc.Endpoints
+			m.QuotesPerMinute, m.SwapsPerMinute = sc.QuotesPerMin, sc.SwapsPerMin
 			if sc.LivePrice {
 				m.Oracle = price.New(price.Config{MinSources: sc.MinSources, MaxDeviation: sc.MaxDeviation, MaxJump: sc.MaxJump,
 					MinXmrPerEth: sc.MinXmrPerEth, MaxXmrPerEth: sc.MaxXmrPerEth})

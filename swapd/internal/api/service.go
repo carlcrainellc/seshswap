@@ -26,16 +26,34 @@ type Service struct {
 	// AssetDecimals > 0 means the asset is a USD stablecoin with these decimals
 	// (priced at 1 USD); 0 means the native coin (ETH).
 	AssetDecimals int
-	MaxExposure   uint64 // piconero: reserved + locked-unsettled XMR may not exceed this (0 = no limit)
-	MaxOpenQuotes uint64 // max swaps in MNegotiated (unfunded quotes); 0 = no limit
-	Identity      *Identity
-	Endpoints     []string      // advertised in the signed offer document
-	DocTTL        time.Duration // signed offer lifetime (default 1 h)
+	// MaxExposure caps reserved + locked-unsettled XMR (piconero). 0 means
+	// the default: DefaultExposureSwaps swaps of the offer's maximum size.
+	MaxExposure uint64
+	// MaxOpenQuotes caps swaps in MNegotiated (accepted, not yet funded; each
+	// reserves XMR until its quote expires). 0 means DefaultMaxOpenQuotes.
+	MaxOpenQuotes uint64
+	// Per-client requests a minute to GET /v1/quote and POST /v1/swaps
+	// (0 = DefaultQuotesPerMinute / DefaultSwapsPerMinute, negative = no limit).
+	QuotesPerMinute int
+	SwapsPerMinute  int
+	Identity        *Identity
+	Endpoints       []string      // advertised in the signed offer document
+	DocTTL          time.Duration // signed offer lifetime (default 1 h)
 
 	mu       sync.Mutex
 	counters map[string]uint64
 	started  time.Time
+
+	limOnce  sync.Once
+	quoteLim *rateLimiter
+	swapLim  *rateLimiter
 }
+
+// Defaults for the maker's limits on unfunded quotes and XMR in flight.
+const (
+	DefaultMaxOpenQuotes = 5
+	DefaultExposureSwaps = 4
+)
 
 func (s *Service) count(k string) {
 	s.mu.Lock()
@@ -243,8 +261,9 @@ func (m *Maker) quote(ctx context.Context, value *big.Int, owner eth.Address, wa
 }
 
 func (m *Maker) checkOpenQuotes() error {
-	if m.MaxOpenQuotes == 0 {
-		return nil
+	limit := m.MaxOpenQuotes
+	if limit == 0 {
+		limit = DefaultMaxOpenQuotes
 	}
 	n := uint64(0)
 	for _, id := range m.Engine.IDs() {
@@ -253,18 +272,37 @@ func (m *Maker) checkOpenQuotes() error {
 			n++
 		}
 	}
-	if n >= m.MaxOpenQuotes {
+	if n >= limit {
 		return fmt.Errorf("maker has too many open quotes (%d); try again shortly", n)
 	}
 	return nil
 }
 
-func (m *Maker) checkExposure(xmrAmt uint64) error {
-	if m.MaxExposure == 0 {
-		return nil
+// exposureLimit is MaxExposure, or by default DefaultExposureSwaps swaps of
+// the offer's maximum size at rate ppu (piconero per 1e18 base units).
+func (m *Maker) exposureLimit(ppu *big.Int) uint64 {
+	if m.MaxExposure != 0 {
+		return m.MaxExposure
+	}
+	if ppu == nil || m.Offer.Max == nil {
+		return 0
+	}
+	x := new(big.Int).Mul(m.Offer.Max, ppu)
+	x.Div(x, one18)
+	x.Mul(x, big.NewInt(DefaultExposureSwaps))
+	if !x.IsUint64() {
+		return math.MaxUint64
+	}
+	return x.Uint64()
+}
+
+func (m *Maker) checkExposure(xmrAmt uint64, ppu *big.Int) error {
+	limit := m.exposureLimit(ppu)
+	if limit == 0 {
+		return errors.New("maker exposure limit is not set and cannot be derived from the offer")
 	}
 	res, locked := m.Engine.Exposure()
-	if res+locked+xmrAmt > m.MaxExposure {
+	if res+locked+xmrAmt > limit {
 		return fmt.Errorf("maker exposure limit reached (%d + %d piconero in flight)", res+locked, xmrAmt)
 	}
 	return nil
@@ -350,7 +388,7 @@ func (m *Maker) metrics(w http.ResponseWriter, r *http.Request) {
 	res, locked := m.Engine.Exposure()
 	g("swapd_xmr_reserved_piconero", "XMR promised to swaps not yet locked.", float64(res), "")
 	g("swapd_xmr_locked_piconero", "XMR locked in swaps not yet settled.", float64(locked), "")
-	g("swapd_xmr_exposure_limit_piconero", "Configured exposure limit (0 = none).", float64(m.MaxExposure), "")
+	g("swapd_xmr_exposure_limit_piconero", "Configured exposure limit (0 = default: DefaultExposureSwaps times the offer maximum).", float64(m.MaxExposure), "")
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	var bal, unl uint64
