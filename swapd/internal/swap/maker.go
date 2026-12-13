@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/carlcrainellc/seshswap/swapd/internal/exitpay"
 	"math/big"
-	"regexp"
 	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
@@ -22,7 +21,8 @@ import (
 //	ack             after the XMR lock is relayed, if the swap carries a premium
 //	claim intent    when Ready, or from t1 on, any time before t2 (carries no secret)
 //	claim (reveal)  only once the intent is final, and only while > margin remains
-//	                before the intent's deadline (the taker is frozen until then)
+//	                before the intent's deadline (the taker is frozen until then);
+//	                always sent with our own gas key, never through a relayer
 //	otherwise       never reveal the secret; wait for the taker's refund and sweep
 func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error {
 	now := head.Timestamp
@@ -384,6 +384,13 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 	if err != nil {
 		e.logf(r, "exit pay: %v", err)
 	}
+	// The claim carries our key share. It is never handed to a relayer: a
+	// relayer could hold it until the intent deadline and give it to the
+	// taker, who would then refund and sweep the XMR. We submit it ourselves
+	// with the gas key (required for makers), fee 0.
+	if e.EthKey == nil {
+		return errors.New("no gas key is configured; the maker must submit its own claim")
+	}
 	ck, err := eth.KeyFromHex(r.ClaimerKey)
 	if err != nil {
 		return err
@@ -392,44 +399,6 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 	if err != nil {
 		return err
 	}
-	fee := e.Policy.FeeFor(r.Swap.Asset)
-	// A fee at or above the locked value would revert on-chain (BadParams).
-	// Skip the relayer and self-relay with fee 0 instead of signing a doomed claim.
-	feeOK := r.Swap.Value == nil || fee.Cmp(r.Swap.Value) < 0
-	if !feeOK {
-		e.logf(r, "relay fee %s is not below locked value %s; self-relaying with fee 0", fee, r.Swap.Value)
-		fee = big.NewInt(0)
-	}
-	// A relayer that says "fee too low: need >= N" (the Arbitrum data charge was high) gets
-	// that much plus 10%, as long as it is under half the locked value; otherwise we
-	// self-relay as before. See raiseFeeFor.
-	if ask := r.RelayFeeAsk; feeOK && ask != nil && ask.Cmp(fee) > 0 {
-		fee = new(big.Int).Set(ask)
-	}
-	if feeOK && len(e.Relayers) > 0 && (r.RelayTries < 2*len(e.Relayers) || e.EthKey == nil) {
-		url := e.Relayers[r.RelayTries%len(e.Relayers)]
-		r.RelayTries++
-		c := eth.SignClaim(ck, e.K.ChainID, e.K.Addr, r.Swap, my.Int(), to, eth.Address{}, fee)
-		h, err := relay.Post(ctx, url, c)
-		r.RelaySentAt = now
-		r.Phase = MClaiming
-		if err != nil {
-			e.logf(r, "relayer %s refused: %v", url, err)
-			if ask := raiseFeeFor(err, fee, r.Swap.Value, r.Swap.Asset.IsZero()); ask != nil {
-				r.RelayFeeAsk = ask
-				e.logf(r, "will offer the relayer %s next time (it asked for more)", ask)
-			}
-			r.RelaySentAt = 0 // try the next one on the next step (then self-relay)
-			return nil
-		}
-		r.ClaimTxHash = h.Hex()
-		e.logf(r, "claim submitted via relayer %s: %s (fee %s)", url, h.Hex(), fee)
-		return nil
-	}
-	if e.EthKey == nil {
-		return errors.New("no relayer accepted the claim and no gas key is configured")
-	}
-	// self-relay with our own gas key: same signed claim, fee 0 to ourselves
 	c := eth.SignClaim(ck, e.K.ChainID, e.K.Addr, r.Swap, my.Int(), to, e.EthKey.Address(), big.NewInt(0))
 	r.RelaySentAt = now
 	return e.sendReveal(ctx, r, "claim", e.EthKey, eth.EncodeClaimRelayed(c), MClaiming, deadline, now)
@@ -506,30 +475,4 @@ func (e *Engine) SettleExitPay(ctx context.Context, id string) error {
 func lateAck(state *eth.State, now uint64) bool {
 	cf := state.CancelFrom()
 	return cf != 0 && now >= cf
-}
-
-var needRE = regexp.MustCompile(`fee too low: need >= ([0-9]+) (wei|token units)`)
-
-// raiseFeeFor reads a relayer's "fee too low: need >= N wei" (ETH) or "... N token units"
-// (ERC-20) refusal and returns the fee to offer instead: N plus 10%. It returns nil (self-relay
-// instead) when the refusal's unit doesn't match the asset, the ask is no higher than what we
-// offered, or it is half the locked value or more, since the maker would then give away most
-// of the swap to save its own gas.
-func raiseFeeFor(err error, offered, value *big.Int, native bool) *big.Int {
-	if err == nil || value == nil {
-		return nil
-	}
-	m := needRE.FindStringSubmatch(err.Error())
-	if m == nil || (m[2] == "wei") != native {
-		return nil
-	}
-	need, ok := new(big.Int).SetString(m[1], 10)
-	if !ok || need.Cmp(offered) <= 0 {
-		return nil
-	}
-	ask := new(big.Int).Div(new(big.Int).Mul(need, big.NewInt(11)), big.NewInt(10))
-	if new(big.Int).Mul(ask, big.NewInt(2)).Cmp(value) >= 0 {
-		return nil
-	}
-	return ask
 }

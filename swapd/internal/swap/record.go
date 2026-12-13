@@ -136,7 +136,7 @@ type Record struct {
 	// relayed claim bookkeeping (maker)
 	Approved     bool     `json:"approved"`
 	RelayTries   int      `json:"relayTries"`
-	RelayFeeAsk  *big.Int `json:"relayFeeAsk,omitempty"` // fee a relayer asked for (see raiseFeeFor)
+	RelayFeeAsk  *big.Int `json:"relayFeeAsk,omitempty"` // unused: claims are self-relayed; kept so old records load
 	IntentTries  int      `json:"intentTries,omitempty"`
 	IntentAt     uint64   `json:"intentAt,omitempty"`   // chain time the claim/cancel intent was sent
 	CancelFrom   uint64   `json:"cancelFrom,omitempty"` // taker: chain time an early cancel becomes possible (end of the lock-in)
