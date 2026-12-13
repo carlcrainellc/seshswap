@@ -51,6 +51,12 @@ type View struct {
 	XmrLockH     uint64         `json:"xmrLockHeight,omitempty"`
 	SpendableH   uint64         `json:"spendableAtHeight,omitempty"`
 	Registry     map[string]any `json:"registry,omitempty"`
+	// xmr2eth: we sell XMR. Claimer is our per-swap claim address (the
+	// maker pays its gas); XmrLockByUnix is when our XMR must be visible.
+	Direction     string `json:"direction,omitempty"`
+	Claimer       string `json:"claimer,omitempty"`
+	GasWaiting    bool   `json:"gasWaiting,omitempty"`
+	XmrLockByUnix int64  `json:"xmrLockByUnix,omitempty"`
 }
 
 // PublicView builds a View from a record, stripping every key and secret.
@@ -104,6 +110,10 @@ func PublicView(r swap.Record, now time.Time) View {
 		}
 	}
 	labelAsset(&v, r)
+	if r.Reverse() {
+		v.Direction, v.Claimer, v.GasWaiting = swap.DirXmr2Eth, r.Claimer.Hex(), r.GasWaiting
+		v.XmrLockByUnix = int64(swap.ReverseLockBy(&r))
+	}
 	return v
 }
 
@@ -128,6 +138,9 @@ func assetWord(r swap.Record) string {
 }
 
 func plainStatus(r swap.Record, now time.Time) (status, refund string, refundAt, backAt int64) {
+	if r.Reverse() {
+		return reverseStatus(r, now)
+	}
 	var t1, t2, grace uint64
 	if r.Swap != nil {
 		t1, t2, grace = r.Swap.T1, r.Swap.T2, r.Swap.Grace

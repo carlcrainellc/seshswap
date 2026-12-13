@@ -753,6 +753,10 @@ func (s *Server) quote(w http.ResponseWriter, r *http.Request) {
 	makerURL := s.curMakerURL()
 	level := s.confLevel()
 	want := confLevels[level]
+	if r.URL.Query().Get("direction") == swap.DirXmr2Eth {
+		s.reverseQuote(w, r, val, wantUSDC, makerURL, want)
+		return
+	}
 	if s.Cfg.Demo && makerURL == "" {
 		// A realistic sample quote, clearly marked. Small amounts: the size
 		// rule is 10 confirmations, so the setting alone adds the wait.
@@ -961,6 +965,8 @@ func (s *Server) startSwap(w http.ResponseWriter, r *http.Request) {
 		Asset     string `json:"asset"`
 		MinXMR    uint64 `json:"minXmr"`
 		ListingID uint64 `json:"listingId"` // a bonded maker from the quote screen
+		Direction string `json:"direction"` // "xmr2eth": sell XMR
+		MaxXMR    uint64 `json:"maxXmr"`    // xmr2eth: most XMR we agreed to lock (from the quote)
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, "bad json")
@@ -979,6 +985,10 @@ func (s *Server) startSwap(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	if req.Direction == swap.DirXmr2Eth {
+		s.startReverse(ctx, w, eng, makerURL, val, req.MaxXMR)
+		return
+	}
 	pol := eng.Policy
 	tp := takeLimits(pol, val, s.wantConfs())
 	tp.MakerURL, tp.MinXMR, tp.HTTP, tp.ETHUSDFeed = makerURL, req.MinXMR, s.http, s.Cfg.ETHUSDFeed

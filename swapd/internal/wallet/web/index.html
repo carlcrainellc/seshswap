@@ -575,12 +575,67 @@ async function loadSwapAssets() {
   } catch(e) {}
 }
 
-function swapForm() {
+function dirToggle(d) {
+  const sell = d.dir === "xmr2eth";
+  return `<div class="actions" data-testid="direction" style="justify-content:flex-start">
+      <button class="btn ${sell?"ghost":""}" data-act="dir-buy" data-testid="dir-buy">Buy XMR</button>
+      <button class="btn ${sell?"":"ghost"}" data-act="dir-sell" data-testid="dir-sell">Sell XMR</button>
+    </div>`;
+}
+
+function mins(secs) { return Math.max(1, Math.round((secs||0)/60)); }
+
+// Selling XMR (xmr2eth): you name what you want to receive; the quote says how much XMR to send.
+function sellForm() {
   const q = state.quote;
   const d = state.draft || {};
   return shell(`
     <h1 class="h1">Swap</h1>
-    <p class="lead">You sell ${usdcOK() ? "ETH or USDC" : "ETH"} and buy XMR. Selling XMR comes later.</p>
+    ${dirToggle(d)}
+    <p class="lead">You sell XMR and receive ${usdcOK() ? "ETH or USDC" : "ETH"}. You need no ETH for gas: the maker locks first and pays for your claim.</p>
+    <div class="card stack">
+      <div><label>You receive</label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select id="asset" data-testid="asset" style="flex:0 0 auto">
+            <option value="eth" ${d.asset!=="usdc"?"selected":""}>ETH</option>
+            <option value="usdc" ${d.asset==="usdc"&&usdcOK()?"selected":""} ${usdcOK()?"":"disabled"}>${usdcOK()?"USDC":"USDC (no maker yet)"}</option>
+          </select>
+          <input type="text" id="eth-amt" data-testid="eth-amt" placeholder="${d.asset==="usdc"&&usdcOK()?"5":"0.002"}" value="${esc(d.eth||"")}" style="flex:1">
+        </div>
+      </div>
+      <div class="actions"><button class="btn ghost" data-act="get-quote" data-testid="get-quote">Get a quote</button></div>
+      ${q && q.direction === "xmr2eth" ? `<div class="bal">
+        <div class="k">You send</div>
+        <div class="v" data-testid="sell-xmr">${esc(q.xmr)} XMR</div>
+        <div class="a">Includes ${esc(q.gasXmr)} XMR for the maker's Ethereum gas. Quote expires ${q.expires ? new Date(q.expires*1000).toLocaleString("en-US",{timeZone:"America/Chicago"})+" CT" : "soon"}.</div>
+      </div>
+      ${rateBox(q)}
+      ${sellTimes(q)}
+      <div class="refund">If the maker does not finish, it refunds and your XMR comes back to your wallet.</div>
+      <div class="warnbox">This is not audited. Confirm the amounts carefully.</div>
+      <div class="actions"><button class="btn big" data-act="confirm-swap" data-testid="confirm-swap">Review and confirm</button></div>` : ""}
+      ${err()}
+    </div>
+  `, {nav:"swap"});
+}
+
+// Time estimates for selling XMR (quote fields in seconds).
+function sellTimes(q) {
+  return `<div class="a" data-testid="sell-times">
+    <div>1. The maker locks its ${esc(q.asset||"ETH")}: about ${mins(q.estLockSecs)} minutes.</div>
+    <div>2. Your XMR is sent at once. It must reach the shared address within ${mins(q.xmrLockBy)} minutes of the maker's lock, or the maker cancels and your XMR comes back.</div>
+    <div>3. ${esc(q.minConfs)} Monero confirmations, then your ${esc(q.asset||"ETH")} is claimed: done in about ${mins(q.estDoneSecs)} minutes in total.</div>
+  </div>`;
+}
+
+function swapForm() {
+  const q = state.quote;
+  const d = state.draft || {};
+  if (d.dir === "xmr2eth") return sellForm();
+  return shell(`
+    <h1 class="h1">Swap</h1>
+    ${dirToggle(d)}
+    <p class="lead">You sell ${usdcOK() ? "ETH or USDC" : "ETH"} and buy XMR.</p>
     <div class="card stack">
       <div><label>You sell</label>
         <div style="display:flex;gap:8px;align-items:center">
@@ -633,8 +688,31 @@ function confsLine(q) {
   return ` Waits for ${esc(q.minConfs)} Monero confirmations${why}.`;
 }
 
+function confirmSell() {
+  const q = state.quote || {};
+  return shell(`
+    <h1 class="h1">Confirm this swap</h1>
+    <div class="card stack">
+      <div class="bal"><div class="k">You send at most</div><div class="v">${esc(q.xmr)} XMR</div></div>
+      <div class="bal"><div class="k">You receive</div><div class="v">${esc(q.valueLabel||"")}</div></div>
+      ${rateBox(q)}
+      ${sellTimes(q)}
+      <p class="lead">This is the binding approval. After the maker locks its ${esc(q.asset||"ETH")}, your XMR is sent to the shared address and stays there until you claim or the maker refunds.</p>
+      <div class="banner" data-testid="shutdown-warning-confirm">${esc(keepOnNote())}</div>
+      <div class="refund">If something goes wrong, the maker refunds and your XMR comes back automatically.</div>
+      <div class="warnbox">Test only. Not audited.</div>
+      ${err()}
+      <div class="actions">
+        <button class="btn ghost" data-go="swap">Back</button>
+        <button class="btn big" data-act="start-swap" data-testid="start-swap">Confirm and sell XMR</button>
+      </div>
+    </div>
+  `, {nav:"swap"});
+}
+
 function confirmSwap() {
   const q = state.quote || {};
+  if (q.direction === "xmr2eth") return confirmSell();
   return shell(`
     <h1 class="h1">Confirm this swap</h1>
     <div class="card stack">
@@ -665,17 +743,25 @@ function keepOnNote() {
     + "Shutting down or restarting the computer before the swap finishes can lose coins. If that happens, open SeshSwap again to continue.";
 }
 
+function progressSteps(s) {
+  if (s.direction === "xmr2eth") return [["negotiated","Quote agreed"],["eth_locked","Maker locked "+(s.asset||"ETH")],["xmr_locking","Sending your XMR"],["xmr_locked","Waiting for confirmations"],["claim_intent","Claiming"],["claiming","Claiming"],["claimed","Done"],["wait_refund","Waiting for the refund"],["sweeping","XMR coming back"],["done","XMR back in your wallet"]];
+  return [["negotiated","Quote agreed"],["locking","Locking "+(s.asset||"ETH")],["locked","Waiting for XMR"],["readying","Confirmations in"],["ready","Finishing"],["sweeping","Sending XMR to you"],["done","Done"],["cancelling","Refund started"],["refunding","Refunding"],["refunded","Refunded"]];
+}
+
 function progress() {
   const s = state.swap || {};
+  const sell = s.direction === "xmr2eth";
   return shell(`
     <h1 class="h1">Trade progress</h1>
     <div class="card">
       <p class="status-lg" data-testid="status">${esc(s.status||"Loading…")}</p>
-      <p class="lead">${esc(s.valueLabel||((s.valueEth||"")+" ETH"))} → ${esc(s.xmr||"")} XMR</p>
+      <p class="lead">${sell ? esc(s.xmr||"")+" XMR → "+esc(s.valueLabel||"") : esc(s.valueLabel||((s.valueEth||"")+" ETH"))+" → "+esc(s.xmr||"")+" XMR"}</p>
+      ${sell && s.xmrLockByUnix && ["negotiated","eth_locked","xmr_locking"].includes(s.phase) ? `<div class="a" data-testid="xmr-lock-by">Your XMR must reach the shared address by ${new Date(s.xmrLockByUnix*1000).toLocaleString("en-US",{timeZone:"America/Chicago"})} CT.</div>` : ""}
+      ${sell && s.gasWaiting ? `<div class="banner" data-testid="gas-waiting">Waiting for the maker's gas payment to your claim address <span class="mono">${esc(s.claimer)}</span>.</div>` : ""}
       ${s.refundLine ? `<div class="refund" data-testid="refund">${esc(s.refundLine)}</div>` : ""}
-      ${["done","refunded"].includes(s.phase) ? "" : `<div class="banner" data-testid="shutdown-warning">${esc(keepOnNote())}</div>`}
+      ${s.terminal || ["done","refunded"].includes(s.phase) ? "" : `<div class="banner" data-testid="shutdown-warning">${esc(keepOnNote())}</div>`}
       <ul class="timeline">
-        ${[["negotiated","Quote agreed"],["locking","Locking "+(s.asset||"ETH")],["locked","Waiting for XMR"],["readying","Confirmations in"],["ready","Finishing"],["sweeping","Sending XMR to you"],["done","Done"],["cancelling","Refund started"],["refunding","Refunding"],["refunded","Refunded"]].map(([p,l]) =>
+        ${progressSteps(s).map(([p,l]) =>
           `<li class="${s.phase===p||(s.phase==="done"&&p==="done")?"on":""}">${l}</li>`).join("")}
       </ul>
       ${s.lockTx ? `<p class="mono a">${esc(s.asset||"ETH")} lock: <a href="${explorerTx(s.lockTx)}" target="_blank">${esc(s.lockTx)}</a></p>` : ""}
@@ -1090,8 +1176,8 @@ async function act(name) {
     if (name === "get-quote") {
       const amt = $("#eth-amt").value;
       const asset = ($("#asset") && $("#asset").value) || "eth";
-      state.draft = {eth: amt, asset};
-      const q = asset === "usdc" ? "usdc=" : "eth=";
+      state.draft = {...(state.draft||{}), eth: amt, asset};
+      const q = (state.draft.dir === "xmr2eth" ? "direction=xmr2eth&" : "") + (asset === "usdc" ? "usdc=" : "eth=");
       state.quote = null; state.quoteFail = null;
       try { state.quote = await api("/v1/quote?"+q+encodeURIComponent(amt)); }
       catch(e) { if (e.body && e.body.quotes) state.quoteFail = e.body; throw e; }
@@ -1100,10 +1186,16 @@ async function act(name) {
       state.searchQ = {...(state.searchQ||{}), q: $("#sq").value};
       await runSearch();
     }
+    if (name === "dir-buy" || name === "dir-sell") {
+      state.draft = {...(state.draft||{}), dir: name === "dir-sell" ? "xmr2eth" : "eth2xmr"};
+      state.quote = null; state.quoteFail = null;
+    }
     if (name === "confirm-swap") { state.screen = "confirm-swap"; }
     if (name === "start-swap") {
       const q = state.quote;
-      const body = {value: q.value, minXmr: q.xmrPico, asset: q.asset, listingId: q.listingId||0};
+      const body = q.direction === "xmr2eth"
+        ? {value: q.value, asset: q.asset, direction: "xmr2eth", maxXmr: q.xmrPico}
+        : {value: q.value, minXmr: q.xmrPico, asset: q.asset, listingId: q.listingId||0};
       const j = await api("/v1/swaps", {method:"POST", body: JSON.stringify(body)});
       state.swap = j; state.swapId = j.id; state.screen = "progress";
       startPoll();
