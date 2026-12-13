@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Windows: Rusty's Session Router service now runs only while SeshSwap is open.
+  SeshSwap starts it when it opens and stops it when it quits; setup installs it
+  as a start-on-demand service with no restart actions, and resets a service
+  that 0.1.9 set to delayed automatic start. If SeshSwap is killed or crashes, a
+  small helper process stops the service. After a reboot the service stays
+  stopped until SeshSwap is opened. The Windows account that installed Rusty, or
+  an administrator, can start and stop it.
+
 ## 0.1.9 — 7 December 2026
 
 - The app is now called SeshSwap Testnet: window title, Start menu entry

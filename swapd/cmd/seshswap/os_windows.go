@@ -7,6 +7,8 @@ package main
 // and handles DNS for exits, so the wallet doesn't switch DNS here. Data goes
 // in %LOCALAPPDATA%\SeshSwap; monero-wallet-rpc is tied to SeshSwap with a
 // job object; `seshswap stop` asks the running copy to quit through a file.
+// Rusty's service is started when SeshSwap opens and stopped when it quits
+// (routerlife_windows.go).
 // Build: GOOS=windows CGO_ENABLED=0 (scripts/package-windows.sh).
 
 import (
@@ -75,18 +77,6 @@ func platformRouter(cfg *config, _ string) {
 		// The wallet's Restart router button restarts this service; the account that
 		// installed Rusty may (setup grants it start, stop and query on it).
 		wallet.RouterServiceCtl = rustyService{}
-	}
-	if cfg.Transport == "direct" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, err := (&exits.RouterRPC{Endpoint: cfg.ExitRouterRPC}).Version(ctx)
-	cancel()
-	if err != nil {
-		fmt.Println(rustyLabel + " isn't answering at " + cfg.ExitRouterRPC + ".")
-		fmt.Println("Private swaps and exits need it. Install it with SeshSwap-setup.exe (or rusty-setup.exe),")
-		fmt.Println("or start it from an admin PowerShell:  sc.exe start RustySessionRouter")
-		fmt.Println("Balances and Get test coins work without it.")
 	}
 }
 
@@ -176,14 +166,14 @@ func stopRunning(dir string) int {
 		fmt.Fprintln(os.Stderr, "seshswap stop:", err)
 		return 1
 	}
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 450; i++ {
 		if !processIsSeshSwap(pid) {
 			fmt.Println("SeshSwap stopped.")
 			return 0
 		}
 		// It unmaps an exit (up to 10 s if the router is slow) and stops
 		// monero-wallet-rpc, which saves the wallet first (up to 15 s), so
-		// 30 s covers a normal quit.
+		// stops Rusty's service (a few seconds), so 45 s covers a normal quit.
 		time.Sleep(100 * time.Millisecond)
 	}
 	fmt.Println("SeshSwap is still stopping.")
@@ -236,7 +226,7 @@ func check() int {
 	switch {
 	case err != nil:
 		fmt.Printf("%-18s not answering at %s: %v\n", "session router", rustyRPC, err)
-		fmt.Println("                   install Rusty (SeshSwap-setup.exe) or: sc.exe start RustySessionRouter (admin)")
+		fmt.Println("                   it runs only while SeshSwap is open; install Rusty (SeshSwap-setup.exe) if it's missing")
 		bad++
 	case rr.SupportsExits(ctx) != nil:
 		fmt.Printf("%-18s %s, but it can't map exits: %v\n", "session router", v, rr.SupportsExits(ctx))

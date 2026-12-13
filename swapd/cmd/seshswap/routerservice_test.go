@@ -73,6 +73,68 @@ func answersAfter(n int) func(context.Context, string) error {
 	}
 }
 
+func TestEnsureRunningStartsAStoppedService(t *testing.T) {
+	f := &fakeSvc{st: svcStopped, startTakes: 1}
+	if err := ensureRunning(context.Background(), f, fast); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.calls, ",") != "start" {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestEnsureRunningLeavesARunningServiceAlone(t *testing.T) {
+	f := &fakeSvc{st: svcRunning}
+	if err := ensureRunning(context.Background(), f, fast); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestEnsureRunningWaitsForAStopInProgressBeforeStarting(t *testing.T) {
+	f := &fakeSvc{st: svcStopPending, stopTakes: 2, startTakes: 1}
+	if err := ensureRunning(context.Background(), f, fast); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.calls, ",") != "start" || f.st != svcRunning {
+		t.Fatalf("calls %v state %v", f.calls, f.st)
+	}
+}
+
+func TestEnsureRunningReportsARefusedStart(t *testing.T) {
+	f := &fakeSvc{st: svcStopped, failStart: true}
+	if err := ensureRunning(context.Background(), f, fast); err == nil || !strings.Contains(err.Error(), "couldn't start") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestStopServiceStopsAndWaits(t *testing.T) {
+	f := &fakeSvc{st: svcRunning, stopTakes: 2}
+	if err := stopService(context.Background(), f, fast); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.calls, ",") != "stop" || f.st != svcStopped {
+		t.Fatalf("calls %v state %v", f.calls, f.st)
+	}
+	g := &fakeSvc{st: svcStopped}
+	if err := stopService(context.Background(), g, fast); err != nil || len(g.calls) != 0 {
+		t.Fatalf("stopped service: err %v calls %v", err, g.calls)
+	}
+}
+
+func TestStopServiceReportsARefusedOrStuckStop(t *testing.T) {
+	f := &fakeSvc{st: svcRunning, failStop: true}
+	if err := stopService(context.Background(), f, fast); err == nil || !strings.Contains(err.Error(), "couldn't stop") {
+		t.Fatalf("refused: %v", err)
+	}
+	g := &fakeSvc{st: svcRunning, stuck: true}
+	if err := stopService(context.Background(), g, fast); err == nil || !strings.Contains(err.Error(), "didn't stop") {
+		t.Fatalf("stuck: %v", err)
+	}
+}
+
 func TestRestartStopsThenStartsThenWaitsForTheRouter(t *testing.T) {
 	f := &fakeSvc{st: svcRunning, stopTakes: 2, startTakes: 1}
 	if err := restartService(context.Background(), f, "tcp://127.0.0.1:1190", fast, answersAfter(3)); err != nil {

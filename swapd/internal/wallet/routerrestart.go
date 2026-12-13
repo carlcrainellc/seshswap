@@ -88,8 +88,8 @@ func (s *Server) routerRestartFor(mode string, openSwaps int) routerRestartInfo 
 			return routerRestartInfo{Kind: routerService, Note: msgRestartDenied}
 		}
 		in = routerRestartInfo{Can: true, Kind: routerService}
-		// After a reboot the delayed-auto service is still stopped: let the user start it,
-		// even with a swap open, rather than show a disabled button.
+		// A stopped service (it runs only while SeshSwap is open, and may have failed to start):
+		// let the user start it, even with a swap open, rather than show a disabled button.
 		if st, ok := RouterServiceCtl.(routerServiceState); ok && st.Stopped() {
 			return in
 		}

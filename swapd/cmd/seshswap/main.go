@@ -72,6 +72,8 @@ func main() {
 			os.Exit(sysdns.RunHelper(os.Args[2:]))
 		case srouter.GuardArg:
 			srouter.RunGuard(os.Args[2:])
+		case routerWatchArg:
+			os.Exit(routerWatchMain(os.Args[2:]))
 		case "setup-router":
 			os.Exit(setupRouter())
 		case "check":
@@ -199,6 +201,9 @@ func run() int {
 	}
 
 	platformRouter(&cfg, bdir)
+	// Windows: start Rusty's Session Router service now, stop it when we quit.
+	stopRouter := startRouterLife(&cfg, dir)
+	defer stopRouter()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()

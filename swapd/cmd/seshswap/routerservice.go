@@ -88,6 +88,54 @@ func restartService(ctx context.Context, c svcCtl, rpc string, t restartTimes, d
 	}
 }
 
+// ensureRunning starts the service unless it is already running (or starting), and waits
+// until it reports running. It waits out a stop in progress first.
+func ensureRunning(ctx context.Context, c svcCtl, t restartTimes) error {
+	st, err := c.State()
+	if err != nil {
+		return err
+	}
+	switch st {
+	case svcRunning:
+		return nil
+	case svcStartPending:
+		return waitState(ctx, c, svcRunning, t.start, t.poll)
+	case svcStopPending:
+		if err := waitState(ctx, c, svcStopped, t.stop, t.poll); err != nil {
+			return fmt.Errorf("it didn't stop in %d s", int(t.stop.Seconds()))
+		}
+	}
+	if err := c.Start(); err != nil {
+		return fmt.Errorf("couldn't start it: %w", err)
+	}
+	if err := waitState(ctx, c, svcRunning, t.start, t.poll); err != nil {
+		return fmt.Errorf("it didn't start in %d s", int(t.start.Seconds()))
+	}
+	return nil
+}
+
+// stopService stops the service if it is running and waits until it has stopped.
+func stopService(ctx context.Context, c svcCtl, t restartTimes) error {
+	st, err := c.State()
+	if err != nil {
+		return err
+	}
+	if st == svcStopped {
+		return nil
+	}
+	if st != svcStopPending {
+		if err := c.Stop(); err != nil {
+			if st2, e2 := c.State(); e2 != nil || (st2 != svcStopped && st2 != svcStopPending) {
+				return fmt.Errorf("couldn't stop it: %w", err)
+			}
+		}
+	}
+	if err := waitState(ctx, c, svcStopped, t.stop, t.poll); err != nil {
+		return fmt.Errorf("it didn't stop in %d s", int(t.stop.Seconds()))
+	}
+	return nil
+}
+
 func waitState(ctx context.Context, c svcCtl, want svcState, limit, poll time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
