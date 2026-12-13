@@ -244,7 +244,10 @@ both addresses. `PUT /v1/settings` accepts `transport`, `makerSeshUrl` and
 On Windows the router is Rusty's Session Router service, installed by
 `SeshSwap-setup.exe` (Rusty lives in `C:\Rusty`); the wallet does not bundle a
 router there. The service starts on demand: the wallet starts it when it opens and stops it when it
-quits, and a small helper process stops it if the wallet is killed or crashes. It
+quits. If you quit with a swap open, the wallet shows a notice and a tray icon, keeps
+running (with the router) in the background, and stops both once the last open swap
+is finished; `seshswap stop -now` quits at once. A small helper process stops the
+service if the wallet is killed or crashes. It
 never starts by itself at boot, so after a reboot it stays stopped until the wallet
 is opened. The wallet talks to it on `127.0.0.1:1190` (RPC) and `127.0.0.1:53` (`.sesh`
 names). If the service is installed but stopped (for example, this account may not start it), the wallet says so and offers

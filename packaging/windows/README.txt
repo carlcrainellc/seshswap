@@ -31,10 +31,14 @@ Rusty handles routes and DNS while an exit is mapped and puts them back when
 it is unmapped, when the service stops, or after a crash. The wallet never
 changes Windows network settings itself.
 
-The service runs only while SeshSwap is open. SeshSwap starts it when it opens
-and stops it when it quits. If SeshSwap is killed or crashes, a small helper
-process stops the service a moment later. After a reboot it stays stopped until
-SeshSwap is opened. The Windows account that installed Rusty (or an
+The service runs only while SeshSwap is open or a swap is still open. SeshSwap
+starts it when it opens and stops it when it quits. If you quit with a swap open,
+SeshSwap shows a notice and a tray icon, keeps running in the background, and
+stops the service and itself once the last swap is finished (seshswap.exe stop
+-now quits at once; that can lose coins). If SeshSwap is killed or crashes, a
+small helper process stops the service a moment later. After a reboot it stays
+stopped until SeshSwap is opened, and open swaps carry on from there. Shutting
+down the computer before a swap finishes can lose coins. The Windows account that installed Rusty (or an
 administrator) may start and stop it; for another account, see
 C:\Rusty\README.txt.
 

@@ -80,8 +80,10 @@ func platformRouter(cfg *config, _ string) {
 	}
 }
 
-func moneroProcAttr(cmd *exec.Cmd) { // own process group: Ctrl-C reaches us first and we stop it
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+// moneroProcAttr: own process group (Ctrl-C reaches us first and we stop it) and its own hidden
+// console, so closing SeshSwap's window doesn't end it while SeshSwap finishes a swap.
+func moneroProcAttr(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
 
 // moneroStarted puts monero-wallet-rpc in a job object that is closed when
@@ -134,7 +136,8 @@ func openBrowser(u string) {
 
 // watchStop: `seshswap stop` writes a stop-request file in the data dir; the
 // running copy quits as on Ctrl-C (unmaps an exit, stops monero-wallet-rpc).
-func watchStop(ctx context.Context, file string, stop func()) {
+// The file says "now" when the quit must not wait for an open swap.
+func watchStop(ctx context.Context, file string, stop func(now bool)) {
 	_ = os.Remove(file)
 	go func() {
 		t := time.NewTicker(500 * time.Millisecond)
@@ -145,24 +148,30 @@ func watchStop(ctx context.Context, file string, stop func()) {
 				return
 			case <-t.C:
 			}
+			b, _ := os.ReadFile(file)
 			if os.Remove(file) == nil {
-				log.Print("stop requested")
-				stop()
-				return
+				now := strings.TrimSpace(string(b)) == "now"
+				log.Printf("stop requested (now: %v)", now)
+				stop(now)
 			}
 		}
 	}()
 }
 
-// stopRunning asks a running SeshSwap to quit and waits up to 30 s for it.
-func stopRunning(dir string) int {
+// stopRunning asks a running SeshSwap to quit and waits up to 45 s for it. With a swap open the
+// wallet keeps running in the background until the swap is finished, unless now is set.
+func stopRunning(dir string, now bool) int {
 	b, err := os.ReadFile(filepath.Join(dir, "seshswap.pid"))
 	pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || perr != nil || pid <= 0 || !processIsSeshSwap(pid) {
 		fmt.Println("SeshSwap isn't running.")
 		return 0
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stop-request"), []byte("stop\n"), 0o600); err != nil {
+	req := "stop\n"
+	if now {
+		req = "now\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stop-request"), []byte(req), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "seshswap stop:", err)
 		return 1
 	}
@@ -175,6 +184,11 @@ func stopRunning(dir string) int {
 		// monero-wallet-rpc, which saves the wallet first (up to 15 s), so
 		// stops Rusty's service (a few seconds), so 45 s covers a normal quit.
 		time.Sleep(100 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(dir, openSwapsFile)); err == nil && !now {
+		fmt.Println("SeshSwap has a swap open, so it is finishing it in the background and will quit when it is done.")
+		fmt.Println("To quit now anyway (this can lose coins): seshswap stop -now")
+		return 0
 	}
 	fmt.Println("SeshSwap is still stopping.")
 	return 0

@@ -261,7 +261,7 @@ func stopRunningWallet(dir string) error {
 		}
 		if i == 0 {
 			fmt.Println("SeshSwap is running; asking it to quit (this unmaps an exit)…")
-			_ = exec.Command(exe, "stop").Run()
+			_ = exec.Command(exe, "stop", "-now").Run()
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

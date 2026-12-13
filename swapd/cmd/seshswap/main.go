@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -81,7 +82,8 @@ func main() {
 			pauseIfOwnConsole(true)
 			os.Exit(code)
 		case "stop":
-			os.Exit(stopRunning(dataDirFromArgs(os.Args[2:])))
+			dir, now := stopArgs(os.Args[2:])
+			os.Exit(stopRunning(dir, now))
 		case "open":
 			os.Exit(openRunning(dataDirFromArgs(os.Args[2:])))
 		case "version", "--version", "-version":
@@ -106,10 +108,59 @@ func bundleDir() string {
 }
 
 func dataDirFromArgs(args []string) string {
+	d, _ := stopArgs(args)
+	return d
+}
+
+// stopArgs reads the options of `seshswap stop` and `seshswap open`: -data DIR, and -now (quit
+// even with a swap open).
+func stopArgs(args []string) (dir string, now bool) {
 	fs := flag.NewFlagSet("stop", flag.ContinueOnError)
 	d := fs.String("data", defaultDataDir(), "data directory")
+	n := fs.Bool("now", false, "quit now, even with a swap open")
+	fs.SetOutput(io.Discard)
 	_ = fs.Parse(args)
-	return *d
+	return *d, *n
+}
+
+// superviseQuit handles quit requests. With no open swap it cancels the program's context at once.
+// With one it asks background(n) to keep going: if that works (Windows), the program stays up until
+// open() reports no open swap, checked every poll; if not, it quits as before. A quit request that
+// says now ends the program regardless.
+func superviseQuit(ctx context.Context, cancel context.CancelFunc, req <-chan bool, open func() int, background func(n int) bool, poll time.Duration) {
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	inBackground := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-req:
+			if inBackground && !now {
+				continue
+			}
+			n := 0
+			if !now {
+				n = open()
+			}
+			if n == 0 {
+				cancel()
+				return
+			}
+			if !background(n) {
+				cancel()
+				return
+			}
+			log.Printf("quit requested with %d open swap(s); finishing in the background", n)
+			inBackground = true
+		case <-t.C:
+			if inBackground && open() == 0 {
+				log.Print("no open swaps left; quitting")
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func run() int {
@@ -205,9 +256,50 @@ func run() int {
 	stopRouter := startRouterLife(&cfg, dir)
 	defer stopRouter()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
-	watchStop(ctx, filepath.Join(dir, "stop-request"), stop)
+	// Quitting (Ctrl-C, closing the window, `seshswap stop`) goes through superviseQuit: with no
+	// open swap it ends the program; with one, Windows keeps the wallet and router running in the
+	// background until the swap is finished.
+	ctx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+	quitReq := make(chan bool, 8) // true: quit now, even with a swap open
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sigs:
+				select {
+				case quitReq <- false:
+				default:
+				}
+			}
+		}
+	}()
+	watchStop(ctx, filepath.Join(dir, "stop-request"), func(now bool) {
+		select {
+		case quitReq <- now:
+		default:
+		}
+	})
+	var srv atomic.Pointer[wallet.Server]
+	defer leaveBackground()
+	go superviseQuit(ctx, cancelApp, quitReq, func() int {
+		if s := srv.Load(); s != nil {
+			return s.OpenSwaps()
+		}
+		return 0
+	}, func(n int) bool {
+		return enterBackground(n, dir, func() {
+			if logf != nil {
+				log.SetOutput(logf)
+			} else {
+				log.SetOutput(io.Discard)
+			}
+		})
+	}, 3*time.Second)
 
 	// Monero: the bundled monero-wallet-rpc, unless the config points at one.
 	var mon *moneroRPC
@@ -260,6 +352,7 @@ func run() int {
 	cfg.AppVersion = version
 	consoleTitle("SeshSwap Testnet " + version)
 	s := wallet.NewServer(cfg.Config)
+	srv.Store(s)
 	if err := wallet.WriteAPIFile(cfg.DataDir, cfg.Listen); err != nil {
 		log.Print(err)
 	}
@@ -280,7 +373,7 @@ func run() int {
 		fmt.Println()
 		fmt.Println("SeshSwap is running. Open it with this link (works once; run `seshswap open` for a new one):")
 		fmt.Println("  " + link)
-		fmt.Println("Keep this running while you use the wallet. Ctrl-C (or `seshswap stop`) quits.")
+		fmt.Println("Keep this running while you use the wallet. Ctrl-C (or `seshswap stop`) quits; with a swap open it finishes the swap in the background first.")
 		if open {
 			openBrowser(link)
 		}
