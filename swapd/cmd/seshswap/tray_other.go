@@ -6,3 +6,5 @@ package main
 func enterBackground(n int, dir string, afterDetach func()) bool { return false }
 
 func leaveBackground() {}
+
+func detachConsole(afterDetach func()) {}

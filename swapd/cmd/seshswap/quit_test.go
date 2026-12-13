@@ -56,6 +56,25 @@ func TestQuitWithOpenSwapStaysUntilItFinishes(t *testing.T) {
 	}
 }
 
+func TestQuitWithABusyWalletKeepsTheSwap(t *testing.T) {
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	req := make(chan bool, 1)
+	var bgCalls int32
+	go superviseQuit(ctx, cancel, req, func() int { <-block; return 0 }, func(int) bool { atomic.AddInt32(&bgCalls, 1); return true }, 5*time.Millisecond)
+	req <- false
+	select {
+	case <-ctx.Done():
+		t.Fatal("quit while the open-swap count was unknown")
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if atomic.LoadInt32(&bgCalls) != 1 {
+		t.Fatalf("background entered %d times", bgCalls)
+	}
+}
+
 func TestQuitNowEndsEvenWithAnOpenSwap(t *testing.T) {
 	var open int32 = 1
 	req, done, _ := runSupervise(t, func() int { return int(atomic.LoadInt32(&open)) }, true)

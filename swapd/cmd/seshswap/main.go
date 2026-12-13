@@ -123,6 +123,18 @@ func stopArgs(args []string) (dir string, now bool) {
 	return *d, *n
 }
 
+// countOpen is open(), or -1 if it takes longer than limit.
+func countOpen(open func() int, limit time.Duration) int {
+	c := make(chan int, 1)
+	go func() { c <- open() }()
+	select {
+	case n := <-c:
+		return n
+	case <-time.After(limit):
+		return -1
+	}
+}
+
 // superviseQuit handles quit requests. With no open swap it cancels the program's context at once.
 // With one it asks background(n) to keep going: if that works (Windows), the program stays up until
 // open() reports no open swap, checked every poll; if not, it quits as before. A quit request that
@@ -141,7 +153,10 @@ func superviseQuit(ctx context.Context, cancel context.CancelFunc, req <-chan bo
 			}
 			n := 0
 			if !now {
-				n = open()
+				// The wallet's lock may be busy for a while; if it is, don't risk a swap.
+				if n = countOpen(open, 2*time.Second); n < 0 {
+					n = 1
+				}
 			}
 			if n == 0 {
 				cancel()
@@ -154,7 +169,7 @@ func superviseQuit(ctx context.Context, cancel context.CancelFunc, req <-chan bo
 			log.Printf("quit requested with %d open swap(s); finishing in the background", n)
 			inBackground = true
 		case <-t.C:
-			if inBackground && open() == 0 {
+			if inBackground && countOpen(open, 2*time.Second) == 0 {
 				log.Print("no open swaps left; quitting")
 				cancel()
 				return
@@ -265,12 +280,25 @@ func run() int {
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
+	afterDetach := func() {
+		if logf != nil {
+			log.SetOutput(logf)
+		} else {
+			log.SetOutput(io.Discard)
+		}
+	}
 	go func() {
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-sigs:
+			case sig := <-sigs:
+				log.Printf("quit requested (%v)", sig)
+				if sig == syscall.SIGTERM {
+					// Windows sends this when the console window is closed, and ends the
+					// program 5 s later unless it has let go of the console.
+					detachConsole(afterDetach)
+				}
 				select {
 				case quitReq <- false:
 				default:
@@ -292,13 +320,7 @@ func run() int {
 		}
 		return 0
 	}, func(n int) bool {
-		return enterBackground(n, dir, func() {
-			if logf != nil {
-				log.SetOutput(logf)
-			} else {
-				log.SetOutput(io.Discard)
-			}
-		})
+		return enterBackground(n, dir, afterDetach)
 	}, 3*time.Second)
 
 	// Monero: the bundled monero-wallet-rpc, unless the config points at one.

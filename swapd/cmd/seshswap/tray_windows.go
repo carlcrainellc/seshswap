@@ -307,11 +307,7 @@ func enterBackground(n int, dir string, afterDetach func()) bool {
 	fmt.Println()
 	fmt.Println("A swap is still open. SeshSwap will finish it in the background and close by itself when it is done.")
 	fmt.Println("Don't shut down the computer until then, or you can lose coins.")
-	// Closing the console window ends every program still attached to it, and Windows gives a
-	// program 5 s after that, so let go of the console first.
-	_, _, _ = pFreeConsole.Call()
-	afterDetach()
-	log.Print("detached from the console")
+	detachConsole(afterDetach)
 	ready := make(chan bool, 1)
 	bg.done = make(chan struct{})
 	go trayLoop(ready, bg.done)
@@ -326,6 +322,19 @@ func enterBackground(n int, dir string, afterDetach func()) bool {
 		log.Print("tray icon: no answer in 3 s")
 	}
 	return true
+}
+
+var detachOnce sync.Once
+
+// detachConsole lets go of the console, once. Closing the console window ends every program still
+// attached to it, and Windows gives a program 5 s after that. afterDetach then points the log at
+// the log file alone (the console is gone).
+func detachConsole(afterDetach func()) {
+	detachOnce.Do(func() {
+		_, _, _ = pFreeConsole.Call()
+		afterDetach()
+		log.Print("detached from the console")
+	})
 }
 
 // leaveBackground removes the tray icon when the program ends.
