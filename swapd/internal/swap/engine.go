@@ -23,7 +23,7 @@ import (
 type Policy struct {
 	// Never broadcast a transaction that reveals a secret unless at least this
 	// many seconds of its window remain (covers inclusion delay and sequencer
-	// timestamp skew; use >= 3600 on Arbitrum).
+	// timestamp skew; ForChain raises it to ArbitrumMargin on Arbitrum).
 	Margin uint64
 	// Maker: extra slack (seconds) on top of 2*Margin + confirmation time that
 	// must remain before t1 for the maker to lock XMR (see xmrLockDeadline).
@@ -44,11 +44,53 @@ type Policy struct {
 	// Smallest intent freeze (seconds) we accept in a swap. The reveal must be
 	// mined within this time after its intent is final. Default 6 h.
 	MinGrace uint64
+	// SafeHead: treat a block as final only once the node reports it at or
+	// below its "safe" head (on a rollup, once its batch is on L1), in
+	// addition to EthConfs. Set by ForChain on Arbitrum.
+	SafeHead bool
 }
 
 func DefaultPolicy() Policy {
 	return Policy{Margin: 1800, XmrLockBudget: 900, EthConfs: 2, RelayTimeout: 120, RelayFee: big.NewInt(0), MinGrace: 6 * 3600}
 }
+
+// ArbitrumMargin is the smallest reveal margin on Arbitrum chains. The
+// sequencer may give a block a timestamp up to about an hour away from L1
+// time, so a reveal with less than this left could land after its deadline.
+const ArbitrumMargin = 3600
+
+// IsArbitrum reports whether chainID is an Arbitrum chain (One, Nova, Sepolia).
+func IsArbitrum(chainID *big.Int) bool {
+	if chainID == nil || !chainID.IsUint64() {
+		return false
+	}
+	switch chainID.Uint64() {
+	case 42161, 42170, 421614:
+		return true
+	}
+	return false
+}
+
+// ArbitrumXmrLockBudget is the smallest XmrLockBudget on Arbitrum: the maker
+// waits for the taker's lock to reach the safe head (often 10 to 20 minutes
+// behind the sequencer) before it locks XMR.
+const ArbitrumXmrLockBudget = 2700
+
+// ForChain returns p adjusted for the chain. On Arbitrum the margin is at
+// least ArbitrumMargin, finality follows the chain's safe head instead of a
+// fixed number of sequencer blocks, and the XMR lock budget covers the wait
+// for the safe head. Other chains are left as they are.
+func (p Policy) ForChain(chainID *big.Int) Policy {
+	if IsArbitrum(chainID) {
+		p.Margin = max(p.Margin, ArbitrumMargin)
+		p.XmrLockBudget = max(p.XmrLockBudget, ArbitrumXmrLockBudget)
+		p.SafeHead = true
+	}
+	return p
+}
+
+// PolicyForChain is DefaultPolicy adjusted for chainID.
+func PolicyForChain(chainID *big.Int) Policy { return DefaultPolicy().ForChain(chainID) }
 
 // FeeFor is the relayer fee the maker will sign, in units of asset
 // (wei for ETH, token units for an ERC-20). Unknown tokens default to 0;
@@ -123,22 +165,56 @@ func (e *Engine) ethConfs(r *Record) uint64 {
 	return max(e.Policy.EthConfs, r.EthConfs, 1)
 }
 
-// finalTime is the timestamp of the newest block we treat as final (EthConfs deep).
+// finalHead is the newest block we treat as final: EthConfs deep, and with
+// Policy.SafeHead no newer than the node's safe head. If the node cannot
+// report a safe head, the depth rule alone is used.
+func (e *Engine) finalHead(ctx context.Context, r *Record, head *eth.Head) (*eth.Head, error) {
+	fh := head
+	if c := e.ethConfs(r); c > 1 && head.Number+1 >= c {
+		b, err := e.K.C.BlockAt(ctx, head.Number+1-c)
+		if err != nil {
+			return nil, err
+		}
+		fh = b
+	}
+	if e.Policy.SafeHead {
+		sb, err := e.K.C.Safe(ctx)
+		if err != nil {
+			e.logf(nil, "safe head not available (%v); using %d confirmations", err, e.ethConfs(r))
+		} else if sb.Number < fh.Number {
+			fh = sb
+		}
+	}
+	return fh, nil
+}
+
+// finalTime is the timestamp of the newest block we treat as final (see finalHead).
 // Time conditions that would make a reveal safe are judged on it, so that a reorg
 // cannot bring back a moment at which the other side could still act.
 func (e *Engine) finalTime(ctx context.Context, r *Record, head *eth.Head) (uint64, error) {
-	c := e.ethConfs(r)
-	if c <= 1 || head.Number+1 < c {
-		return head.Timestamp, nil
-	}
-	b, err := e.K.C.BlockAt(ctx, head.Number+1-c)
+	fh, err := e.finalHead(ctx, r, head)
 	if err != nil {
 		return 0, err
 	}
-	return b.Timestamp, nil
+	return fh.Timestamp, nil
 }
 
-// eventFinal reports whether this swap's event `kind` is mined at least EthConfs deep.
+// blockFinal reports whether block n is final (see finalHead).
+func (e *Engine) blockFinal(ctx context.Context, r *Record, head *eth.Head, n uint64) (bool, error) {
+	if head.Number+1 < n+e.ethConfs(r) {
+		return false, nil
+	}
+	if !e.Policy.SafeHead {
+		return true, nil
+	}
+	fh, err := e.finalHead(ctx, r, head)
+	if err != nil {
+		return false, err
+	}
+	return n <= fh.Number, nil
+}
+
+// eventFinal reports whether this swap's event kind is mined in a final block.
 func (e *Engine) eventFinal(ctx context.Context, r *Record, head *eth.Head, kind string) (bool, error) {
 	evs, err := e.K.Events(ctx, r.SwapID, r.StartBlock, head.Number)
 	if err != nil {
@@ -146,7 +222,7 @@ func (e *Engine) eventFinal(ctx context.Context, r *Record, head *eth.Head, kind
 	}
 	for _, ev := range evs {
 		if ev.Kind == kind {
-			return head.Number+1 >= ev.Block+e.ethConfs(r), nil
+			return e.blockFinal(ctx, r, head, ev.Block)
 		}
 	}
 	return false, nil

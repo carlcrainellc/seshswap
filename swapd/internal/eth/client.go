@@ -422,6 +422,10 @@ func (c *Client) Head(ctx context.Context) (*Head, error) { return c.block(ctx, 
 // BlockAt returns block n.
 func (c *Client) BlockAt(ctx context.Context, n uint64) (*Head, error) { return c.block(ctx, hexU(n)) }
 
+// Safe returns the node's "safe" block (on a rollup: the newest block whose
+// batch is posted to L1).
+func (c *Client) Safe(ctx context.Context) (*Head, error) { return c.block(ctx, "safe") }
+
 func (c *Client) block(ctx context.Context, tag string) (*Head, error) {
 	var b *struct {
 		Number        string `json:"number"`

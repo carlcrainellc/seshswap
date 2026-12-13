@@ -73,8 +73,8 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 			}
 			return nil
 		}
-		if head.Number+1 < ev.Block+e.ethConfs(r) {
-			return nil
+		if final, err := e.blockFinal(ctx, r, head, ev.Block); err != nil || !final {
+			return err
 		}
 		if err := e.validateLock(r, ev.Swap, ev.ID, now); err != nil {
 			e.logf(r, "rejecting lock %s: %v", ev.ID.Hex(), err)

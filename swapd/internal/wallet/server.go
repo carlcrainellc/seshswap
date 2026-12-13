@@ -1218,6 +1218,7 @@ func (s *Server) attach(v *Vault, password string) error {
 		if s.Cfg.Policy != nil {
 			pol = *s.Cfg.Policy
 		}
+		pol = pol.ForChain(cid)
 		k := &eth.Contract{C: c, Addr: s.Cfg.Contract, ChainID: cid}
 		eng := &swap.Engine{
 			Role: swap.Taker, Store: v.Store, K: k, EthKey: v.Keys.EthKey,

@@ -175,6 +175,7 @@ func main() {
 	if cfg.Policy != nil {
 		pol = *cfg.Policy
 	}
+	pol = pol.ForChain(cid)
 	if cmd == "maker" || cmd == "offer-doc" {
 		if cfg.Offer == nil || cfg.PayoutTo.IsZero() {
 			log.Fatal("maker needs offer and payoutTo")
