@@ -554,6 +554,9 @@ func nextDeadline(r *Record, now uint64) uint64 {
 	if r.Swap != nil {
 		consider(r.Swap.T1)
 		consider(r.Swap.T2)
+		if r.Reverse() {
+			consider(ReverseLockBy(r))
+		}
 	}
 	if r.Expires > 0 {
 		consider(uint64(r.Expires))
@@ -743,8 +746,12 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 // cancelSameNonce best-effort replaces a pending tx with a 0-value self-transfer at
 // the same nonce and at least double the fees.
 func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) {
-	if e.EthKey == nil {
+	key := e.txKey(r)
+	if key == nil {
 		return
+	}
+	if key != e.EthKey {
+		defer key.Zero()
 	}
 	tip, cap, err := e.K.C.Fees(ctx)
 	if err != nil {
@@ -762,9 +769,9 @@ func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) {
 	if cap.Cmp(tip) < 0 {
 		cap = new(big.Int).Set(tip)
 	}
-	self := e.EthKey.Address()
+	self := key.Address()
 	tx := &eth.Tx{ChainID: e.K.ChainID, Nonce: p.Nonce, TipCap: tip, FeeCap: cap, Gas: 21000, To: &self, Value: new(big.Int)}
-	raw, h := tx.Sign(e.EthKey)
+	raw, h := tx.Sign(key)
 	if _, err := e.K.C.SendRaw(ctx, raw); err != nil {
 		e.logf(r, "cancel tx not accepted (the original may already be mined): %v", err)
 		return
@@ -795,9 +802,7 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			e.logf(r, "%s was never broadcast and less than the safety margin is left; dropping it (secret stays private)", p.Kind)
 			p.Raw = "" // drop the signed reveal (strings cannot be overwritten in Go)
 			r.Pending = nil
-			if e.EthKey != nil {
-				e.K.C.ForgetNonce(e.EthKey.Address(), p.Nonce) // give back only this nonce
-			}
+			e.forgetNonce(r, p.Nonce) // give back only this nonce
 			return true, nil
 		}
 		if p.Reveal && p.Broadcast && p.Deadline != 0 && now >= p.Deadline {
@@ -815,8 +820,8 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			if st, err := e.K.State(ctx, r.SwapID); err == nil && (st.Stage == eth.StatusRefunded || st.Stage == eth.StatusClaimed) {
 				e.logf(r, "%s never mined and the swap is settled; dropping it", p.Kind)
 				r.Pending = nil
-				if !p.Broadcast && e.EthKey != nil {
-					e.K.C.ForgetNonce(e.EthKey.Address(), p.Nonce)
+				if !p.Broadcast {
+					e.forgetNonce(r, p.Nonce)
 				}
 				return true, nil
 			}
@@ -951,6 +956,19 @@ func (e *Engine) sharedFunds(ctx context.Context, r *Record, confs uint64) (ok u
 			return err
 		}
 		seen = len(in)+len(pool) > 0
+		var seenAmt, minedAmt uint64
+		for _, t := range in {
+			if t.UnlockTime == 0 {
+				minedAmt += t.Amount
+			}
+		}
+		seenAmt = minedAmt
+		for _, t := range pool {
+			if t.UnlockTime == 0 {
+				seenAmt += t.Amount
+			}
+		}
+		r.XmrSeenAmt, r.XmrMinedAmt = seenAmt, minedAmt
 		var best xmr.Transfer
 		var have bool
 		note := func(t xmr.Transfer) {

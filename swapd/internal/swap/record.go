@@ -106,12 +106,19 @@ type Record struct {
 	Premium   *big.Int     `json:"premium,omitempty"`   // taker premium, native coin (in the Swap struct)
 	EthConfs  uint64       `json:"ethConfs,omitempty"`  // ETH blocks before a lock/intent counts as final
 	BlockSecs uint64       `json:"blockSecs,omitempty"` // Monero mean block time the windows were planned with
-	Direction string       `json:"direction,omitempty"` // "eth2xmr" (default) or "xmr2eth": who is the maker
+	Direction string       `json:"direction,omitempty"` // DirEth2Xmr (default) or DirXmr2Eth: who is the maker
+
+	// xmr2eth only (see reverse.go)
+	XmrLockBy  uint64   `json:"xmrLockBy,omitempty"`  // seconds after the ETH lock for the taker's XMR to appear
+	GasDrip    *big.Int `json:"gasDrip,omitempty"`    // wei the maker sends the taker's claimer for its claim gas
+	DripSent   bool     `json:"dripSent,omitempty"`   // maker: gas drip sent (or not needed)
+	Client     string   `json:"client,omitempty"`     // maker: hashed transport address of the taker (per-taker caps)
+	GasWaiting bool     `json:"gasWaiting,omitempty"` // taker: claim waits for gas at the claimer address
 
 	// key material (secret)
 	MySpend    string `json:"mySpend"`              // scalar hex
 	MyView     string `json:"myView"`               // scalar hex
-	ClaimerKey string `json:"claimerKey,omitempty"` // maker: per-swap secp256k1 key, never funded
+	ClaimerKey string `json:"claimerKey,omitempty"` // claimer: per-swap secp256k1 key (funded only by an xmr2eth gas drip)
 
 	// counterparty / shared
 	TheirSpend string      `json:"theirSpend"` // point hex
@@ -155,6 +162,8 @@ type Record struct {
 	XmrSeenConfs  uint64         `json:"xmrSeenConfs,omitempty"` // taker: confirmations so far on the incoming XMR lock
 	ReadyMined    bool           `json:"readyMined,omitempty"`   // taker: our setReady was mined with status OK
 	XmrSeenTx     string         `json:"xmrSeenTx,omitempty"`    // taker: that lock's tx id (public)
+	XmrMinedAmt   uint64         `json:"xmrMinedAmt,omitempty"`  // owner: of that, mined (1+ confirmations)
+	XmrSeenAmt    uint64         `json:"xmrSeenAmt,omitempty"`   // owner: XMR seen at the shared address, any confirmations or in the pool
 
 	// SeshRegistry link (maker listed in the registry); nil = unlisted maker
 	Registry *RegLink `json:"registry,omitempty"`

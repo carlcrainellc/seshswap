@@ -97,6 +97,11 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 			r.Phase = MAborted
 			return nil
 		}
+		if r.Reverse() && now+ReverseLockMargin >= ReverseLockBy(r) {
+			e.logf(r, "too close to the maker's XMR lock deadline; not locking XMR (the maker will cancel and refund)")
+			r.Phase = MAborted
+			return nil
+		}
 		err := e.Wallet.Session(ctx, e.MainWal, func(s *xmr.Sess) error {
 			if err := s.Refresh(ctx); err != nil {
 				return err
@@ -170,6 +175,20 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 			}
 			if r.Phase == MIntent && now < r.IntentAt+e.Policy.RelayTimeout {
 				return nil // a relayed intent may still land
+			}
+			if r.Reverse() {
+				ok, err := e.revealGasReady(ctx, r)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					if !r.GasWaiting {
+						e.logf(r, "waiting for ETH at our claimer address %s to pay for the claim (the maker sends it once our XMR is confirmed)", r.Claimer.Hex())
+					}
+					r.GasWaiting = true
+					return nil
+				}
+				r.GasWaiting = false
 			}
 			return e.claimIntent(ctx, r, now)
 		}
@@ -278,6 +297,10 @@ func (e *Engine) validateLock(r *Record, s *eth.Swap, id eth.Hash, now uint64) e
 		return errors.New("premium differs from what was agreed")
 	case s.T1 > now+r.D1+600:
 		return errors.New("t1 later than agreed (would keep our XMR waiting)")
+	case r.Reverse() && s.Premium != nil && s.Premium.Sign() != 0:
+		return errors.New("a reverse swap carries no premium")
+	case r.Reverse() && now+ReverseLockMargin >= ReverseLockBy(&Record{Swap: s, D1: r.D1, XmrLockBy: r.XmrLockBy}):
+		return errors.New("too little time left to lock XMR before the maker's lock deadline")
 	}
 	return nil
 }
@@ -314,7 +337,11 @@ func (e *Engine) claimIntent(ctx context.Context, r *Record, now uint64) error {
 	defer ck.Zero()
 	sig := eth.SignIntent(ck, e.K.ChainID, e.K.Addr, r.SwapID)
 	r.IntentAt = now
-	if len(e.Relayers) > 0 && (r.IntentTries < 2*len(e.Relayers) || e.EthKey == nil) {
+	gk := e.txKey(r)
+	if gk != nil && gk != e.EthKey {
+		defer gk.Zero()
+	}
+	if len(e.Relayers) > 0 && (r.IntentTries < 2*len(e.Relayers) || gk == nil) {
 		url := e.Relayers[r.IntentTries%len(e.Relayers)]
 		r.IntentTries++
 		h, err := relay.PostIntent(ctx, url, &relay.Intent{Kind: "claimIntent", Swap: r.Swap, Sig: sig})
@@ -327,10 +354,10 @@ func (e *Engine) claimIntent(ctx context.Context, r *Record, now uint64) error {
 		e.logf(r, "claim intent (no secret) submitted via relayer %s: %s", url, h.Hex())
 		return nil
 	}
-	if e.EthKey == nil {
+	if gk == nil {
 		return errors.New("no relayer accepted the claim intent and no gas key is configured")
 	}
-	return e.sendIntent(ctx, r, "claim-intent", e.EthKey, nil, eth.EncodeClaimIntent(r.Swap, sig), MIntent)
+	return e.sendIntent(ctx, r, "claim-intent", gk, nil, eth.EncodeClaimIntent(r.Swap, sig), MIntent)
 }
 
 // ack tells the contract our XMR is locked (premium goes to PayoutTo if the taker then cancels).
@@ -391,6 +418,9 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 	// relayer could hold it until the intent deadline and give it to the
 	// taker, who would then refund and sweep the XMR. We submit it ourselves
 	// with the gas key (required for makers), fee 0.
+	if r.Reverse() {
+		return e.claimReverse(ctx, r, to, now, deadline)
+	}
 	if e.EthKey == nil {
 		return errors.New("no gas key is configured; the maker must submit its own claim")
 	}

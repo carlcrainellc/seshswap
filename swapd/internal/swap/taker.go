@@ -169,6 +169,9 @@ func (e *Engine) stepTaker(ctx context.Context, r *Record, head *eth.Head) error
 		if state.Stage == eth.StatusReady || now >= s.T1 || r.ReadyMined {
 			return nil // claimer's window; wait for its intent or for t2 to be final
 		}
+		if r.Reverse() {
+			return e.stepReverseOwner(ctx, r, state, now)
+		}
 		cancelDue := now+2*e.Policy.Margin >= s.T1 && cancelAllowed(state, now)
 		need, err := e.requiredConfs(ctx, r)
 		if err != nil {
