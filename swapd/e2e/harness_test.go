@@ -212,6 +212,7 @@ type Party struct {
 	premiumBps  uint64
 	oracle      *price.Oracle
 	maxExposure uint64
+	reverse     *api.ReverseOffer // the maker also buys XMR (xmr2eth)
 }
 
 func (e *Env) NewParty(role swap.Role, ethKey *eth.Key) *Party {
@@ -272,7 +273,7 @@ func (p *Party) Restart() {
 			PicoPerUnit: big.NewInt(2_000_000_000_000), // 2 XMR per 1e18 units
 			Min:         big.NewInt(1e15), Max: new(big.Int).Mul(big.NewInt(10), big.NewInt(1e18)),
 			D1: 3600, D2: 3600, MinConfs: 2, XmrNet: keys.Regtest, RelayFee: big.NewInt(1e15), TTL: 600,
-			PremiumBps: p.premiumBps}
+			PremiumBps: p.premiumBps, Reverse: p.reverse}
 		p.maker.Service.Oracle, p.maker.Service.MaxExposure = p.oracle, p.maxExposure
 	}
 }
