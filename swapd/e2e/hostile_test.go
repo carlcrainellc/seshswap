@@ -369,7 +369,7 @@ func TestHostileTakerCancelsThenVanishes(t *testing.T) {
 	check(t, maker.phase(id) == swap.MXmrLocked, "maker waits during the cancel freeze")
 	e.warp(st.Deadline - nowETH(e) + 1)
 	e.drive("maker claimed", 30, func() bool { return maker.phase(id) == swap.MClaimed }, maker)
-	check(t, e.ethBalance(maker.payout).Cmp(new(big.Int).Sub(oneEth, big.NewInt(1e15))) == 0, "maker paid 1 ETH minus relay fee")
+	check(t, e.ethBalance(maker.payout).Cmp(oneEth) == 0, "maker paid the full 1 ETH")
 }
 
 // H-T4: replayed or re-targeted signatures must not work: an ack, a claim intent
@@ -577,7 +577,7 @@ func TestHostileRelayerDropsMakerWithGasKeyFallsBack(t *testing.T) {
 				t.Logf("released %d held relayer requests after the claim (all must fail harmlessly)", n)
 			}
 			pay := e.ethBalance(maker.payout)
-			check(t, pay.Cmp(oneEth) == 0 || pay.Cmp(new(big.Int).Sub(oneEth, big.NewInt(1e15))) == 0, "maker paid (%s)", pay)
+			check(t, pay.Cmp(oneEth) == 0, "maker paid the full 1 ETH (%s)", pay)
 			e.drive("taker swept", 60, func() bool { return taker.phase(id) == swap.PDone }, taker)
 			lost, _ := acct.lost()
 			check(t, lost.Cmp(oneEth) == 0, "taker paid exactly the value and got the XMR")

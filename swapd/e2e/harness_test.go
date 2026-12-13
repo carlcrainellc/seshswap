@@ -219,12 +219,30 @@ func (e *Env) NewParty(role swap.Role, ethKey *eth.Key) *Party {
 	p.wallet = e.walletT
 	if role == swap.Maker {
 		p.wallet = e.walletM
+		if p.ethKey == nil {
+			// every maker needs a gas key: it submits its own claim
+			p.ethKey = e.fundedKey()
+		}
 		pk, _ := eth.NewKey()
 		p.payout = pk.Address() // fresh payout address with zero balance
 		p.relayers = []string{e.relayURL}
 	}
 	p.Restart()
 	return p
+}
+
+// fundedKey returns a fresh key holding 10 ETH.
+func (e *Env) fundedKey() *eth.Key {
+	k, err := eth.NewKey()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	dk, _ := eth.KeyFromHex(deployerPK)
+	to := k.Address()
+	if _, err := e.eth.SendAndWait(e.ctx, dk, &to, new(big.Int).Mul(big.NewInt(10), oneEth), nil); err != nil {
+		e.t.Fatal(err)
+	}
+	return k
 }
 
 // Restart simulates a crash: drops all in-memory state and reloads from disk.
@@ -244,7 +262,8 @@ func (p *Party) Restart() {
 	}
 	if p.role == swap.Maker {
 		if p.maker == nil {
-			p.maker = &api.Maker{PayoutTo: p.payout}
+			// all clients share 127.0.0.1 here, so no per-client rate limit
+			p.maker = &api.Maker{PayoutTo: p.payout, QuotesPerMinute: -1, SwapsPerMinute: -1}
 			p.makerSrv = httptest.NewServer(p.maker)
 			p.e.t.Cleanup(p.makerSrv.Close)
 		}

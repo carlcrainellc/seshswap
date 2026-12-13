@@ -49,13 +49,12 @@ func TestHappyPathWithRestarts(t *testing.T) {
 	e.drive("maker claimed", 60, func() bool { return maker.phase(id) == swap.MClaimed }, maker, taker)
 
 	bal, _ := e.eth.Balance(e.ctx, maker.payout)
-	want := new(big.Int).Sub(oneEth, big.NewInt(1e15))
-	check(t, bal.Cmp(want) == 0, "maker payout address received %s wei (1 ETH - relayer fee)", bal)
+	check(t, bal.Cmp(oneEth) == 0, "maker payout address received %s wei (the full 1 ETH; the maker submits its own claim)", bal)
 	var mrec swap.Record
 	_ = maker.eng.Store.Get("swap-"+id, &mrec)
 	if h, err := eth.ParseHash(mrec.ClaimTxHash); err == nil {
 		if rc, _ := e.eth.Receipt(e.ctx, h); rc != nil {
-			t.Logf("GAS claimRelayed (receipt, incl. intrinsic+calldata): %d", rc.Gas())
+			t.Logf("GAS claim (receipt, incl. intrinsic+calldata): %d", rc.Gas())
 		}
 	}
 	cb, _ := e.eth.Balance(e.ctx, mrec.Claimer)
@@ -230,8 +229,9 @@ func TestMakerRejectsUnderpaidLock(t *testing.T) {
 }
 
 // ERC-20 swap with a USDT-style token (transfer/transferFrom/approve declared with
-// no return value, contracts/test/Tokens.sol UsdtLike); relayer paid in the token.
-func TestERC20SwapRelayedTokenFee(t *testing.T) {
+// no return value, contracts/test/Tokens.sol UsdtLike). The maker submits its
+// own claim, so no relayer fee is taken even with a token relay fee configured.
+func TestERC20SwapSelfClaimed(t *testing.T) {
 	e := NewEnv(t)
 	dk, _ := eth.KeyFromHex(deployerPK)
 	tk, _ := eth.KeyFromHex(takerPK)
@@ -251,10 +251,10 @@ func TestERC20SwapRelayedTokenFee(t *testing.T) {
 	id := take(t, e, taker, maker, oneEth).ID
 	e.drive("maker claimed", 80, func() bool { return maker.phase(id) == swap.MClaimed }, maker, taker)
 	got, _ := eth.TokenBalance(e.ctx, e.eth, tok, maker.payout)
-	check(t, got.Cmp(new(big.Int).Sub(oneEth, big.NewInt(1e15))) == 0, "maker received %s token units (minus relayer token fee)", got)
+	check(t, got.Cmp(oneEth) == 0, "maker received %s token units (the full amount)", got)
 	rk, _ := eth.KeyFromHex(relayerPK)
 	rf, _ := eth.TokenBalance(e.ctx, e.eth, tok, rk.Address())
-	check(t, rf.Cmp(big.NewInt(1e15)) == 0, "relayer was paid its fee in the token")
+	check(t, rf.Sign() == 0, "relayer was paid nothing in the token")
 	e.drive("taker swept", 60, func() bool { return taker.phase(id) == swap.PDone }, taker)
 }
 

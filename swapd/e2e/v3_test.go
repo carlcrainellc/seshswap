@@ -30,41 +30,38 @@ func (e *Env) driveETH(what string, maxRounds int, cond func() bool, parties ...
 
 func stage(e *Env, id eth.Hash) uint8 { s, _ := e.k.Status(e.ctx, id); return s }
 
-// The relayer censors the reveal. The claim intent already froze the taker, so
-// even an online taker cannot refund before the intent deadline; once a relayer
-// carries the reveal, the maker claims.
-func TestRevealCensoredTakerStaysFrozen(t *testing.T) {
+// The relayer would refuse a claim, but the maker never hands it one: it
+// submits the claim itself with its gas key once its claim intent is final.
+func TestClaimNeverRelayed(t *testing.T) {
 	e := NewEnv(t)
-	e.relaySrv.Refuse = func(k string, _ eth.Hash) bool { return k == "claim" }
+	sawClaim := false
+	e.relaySrv.Refuse = func(k string, _ eth.Hash) bool {
+		if k == "claim" {
+			sawClaim = true
+		}
+		return k == "claim"
+	}
 	tk, _ := eth.KeyFromHex(takerPK)
 	taker := e.NewParty(swap.Taker, tk)
 	maker := e.NewParty(swap.Maker, nil)
 	id := take(t, e, taker, maker, oneEth).ID
-	e.drive("claim intent on-chain", 60, func() bool {
-		r := lockedRecord(maker, id)
-		return r.Swap != nil && stage(e, r.SwapID) == eth.StatusClaiming
-	}, maker, taker)
+	e.drive("maker claimed", 80, func() bool { return maker.phase(id) == swap.MClaimed }, maker, taker)
 	r := lockedRecord(maker, id)
-	st, _ := e.k.State(e.ctx, r.SwapID)
-	e.rounds(5, maker, taker)
-	check(t, stage(e, r.SwapID) == eth.StatusClaiming, "reveal censored: still CLAIMING, nothing revealed")
-	e.warp(st.Deadline - e.policy().Margin - 120 - nowETH(e))
-	e.rounds(3, taker)
-	check(t, stage(e, r.SwapID) == eth.StatusClaiming && taker.phase(id) != swap.TRefunding && taker.phase(id) != swap.TRefunded,
-		"taker cannot refund during the freeze, even past t2 (now %d, t2 %d, deadline %d)", nowETH(e), r.Swap.T2, st.Deadline)
-	e.relaySrv.Refuse = nil
-	e.drive("maker claimed", 20, func() bool { return maker.phase(id) == swap.MClaimed }, maker, taker)
+	check(t, !sawClaim && r.RelayTries == 0, "no claim was sent to a relayer (tries %d)", r.RelayTries)
+	check(t, e.ethBalance(maker.payout).Cmp(oneEth) == 0, "maker got the full 1 ETH")
 	e.drive("taker swept", 60, func() bool { return taker.phase(id) == swap.PDone }, taker)
 }
 
-// The relayer censors the claim intent and the maker has no gas key. Nothing is
-// revealed; after t2 the taker refunds and the maker recovers its XMR.
+// The relayer censors the claim intent and the maker's gas key has no ETH, so
+// it cannot send the intent itself. Nothing is revealed; after t2 the taker
+// refunds and the maker recovers its XMR.
 func TestIntentCensoredCleanRefund(t *testing.T) {
 	e := NewEnv(t)
 	e.relaySrv.Refuse = func(k string, _ eth.Hash) bool { return k == "claimIntent" }
 	tk, _ := eth.KeyFromHex(takerPK)
 	taker := e.NewParty(swap.Taker, tk)
-	maker := e.NewParty(swap.Maker, nil)
+	empty, _ := eth.NewKey()
+	maker := e.NewParty(swap.Maker, empty)
 	id := take(t, e, taker, maker, oneEth).ID
 	e.drive("taker ready", 60, func() bool { return taker.phase(id) == swap.TReady }, maker, taker)
 	xmrAfterLock := maker.xmrBalance()
@@ -136,7 +133,7 @@ func TestPremiumReturnedOnHappyPath(t *testing.T) {
 	fees := e.feesPaid(tk.Address(), start)
 	want := new(big.Int).Sub(balStart, oneEth)
 	check(t, new(big.Int).Add(e.ethBalance(tk.Address()), fees).Cmp(want) == 0, "taker paid exactly 1 ETH + gas: premium came back")
-	check(t, e.ethBalance(maker.payout).Cmp(new(big.Int).Sub(oneEth, big.NewInt(1e15))) == 0, "maker got 1 ETH minus relayer fee")
+	check(t, e.ethBalance(maker.payout).Cmp(oneEth) == 0, "maker got the full 1 ETH")
 	check(t, e.ethBalance(e.k.Addr).Sign() == 0, "contract holds nothing")
 	e.drive("taker swept", 60, func() bool { return taker.phase(id) == swap.PDone }, taker)
 }
