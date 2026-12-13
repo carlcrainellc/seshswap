@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Sell XMR (XMR to ETH or USDC). The maker locks first; the taker locks XMR
+  and needs no ETH, because the maker sends a small gas payment to the
+  taker's claim address once the XMR has a confirmation. The taker submits its
+  own claim; the claim is never handed to a relayer or the maker. Same
+  contracts as before. GET /v1/quote and POST /v1/swaps take
+  direction=xmr2eth; the default direction is unchanged. Makers enable it with
+  offer.reverse.
+- Reverse swaps protect the maker: it cancels if the XMR is not at the shared
+  address within 25 minutes of its lock, its gas is priced into the quote, and
+  reverse swaps are capped per taker, in total, and by how many wait for XMR.
+- The wallet's Swap screen has a Buy XMR / Sell XMR toggle with time estimates
+  and the XMR deadline. swapd take has -direction xmr2eth.
 - The maker submits its own claim with its gas key. Claims are no longer
   handed to relayers, and the relayer rejects them; relayers still carry
   intents and acks for free.

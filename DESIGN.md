@@ -3,7 +3,7 @@
 v3 builds on v2 (sections 1–11, updated where v3 changed them) and adds the
 two-step "freeze, then reveal" claim and cancel (§12), the taker premium against
 the free option (§13), an always-on maker service (§14), the confirmation and
-timing policy (§9, §15), and a design for the reverse direction (§16). The
+timing policy (§9, §15), and the reverse direction, XMR to ETH (§16). The
 contract is a new one, `XmrSwapV3.sol`; `XmrSwapV2.sol` and its tests are kept
 unchanged.
 
@@ -182,12 +182,40 @@ So `MIN_D1 = MIN_D2 = 30 min` stay, and no test for a lower floor was needed.
 
 Worst cases with defaults: if Bob vanishes after locking ETH-side terms, Alice gets her refund at t2 ≈ 2 h 45 min after her lock. If Bob sends a claim intent and never reveals, Alice waits until the intent deadline (≤ t2 + 6 h). If Alice vanishes, Bob claims from t1 on and Alice sweeps her XMR whenever she returns.
 
-### 16. Reverse direction (XMR → ETH): designed, not built in this pass
-Here the maker sells ETH for the taker's XMR. Roles on the contract stay the same — **whoever holds ETH is the contract's owner and locks first; whoever holds XMR is the claimer** — so the maker becomes the owner and the taker the claimer. The engine already dispatches by role, so the plan is:
-1. The taker (XMR seller) requests a quote with `direction: "xmr2eth"` and sends its claimer address and key share; the maker locks ETH (with the taker as claimer). The maker pays gas; the taker needs none (gasless claim via relayers).
-2. The taker locks XMR, the maker waits for ≥ 10 confirmations and marks ready, the taker sends a claim intent and reveals; the maker sweeps the XMR.
-3. **Risks for the maker:** now the *taker* has the free option (it may never lock XMR, leaving the maker's ETH locked until t1 and costing it gas for lock + cancel + refund). Mitigations: exposure caps per taker and in total, short quote TTL, a small "lock fee" paid by the taker up front (would need a contract change), and reputation via the taker's claimer history.
-Not built because it needs a taker-side XMR lock flow, a maker-side cancel policy and its own e2e suite; doing it properly did not fit this pass alongside §12–§15.
+### 16. Reverse direction (XMR → ETH)
+Here the maker buys XMR with ETH or the offer's token. The contract roles do not change: **whoever holds ETH is the owner and locks first; whoever holds XMR is the claimer.** So the maker is the owner and the taker is the claimer. No contract change was needed; it runs on the 22 Nov 2026 deployments. The engine dispatches by contract role, so the maker daemon steps these swaps with the owner code and the taker with the claimer code; `Record.Direction` (`xmr2eth`) switches on the parts below.
+
+**Flow**
+1. The taker asks `GET /v1/quote?direction=xmr2eth&value=` (value = asset base units it wants) and gets the XMR it must lock, the windows, the confirmations, the XMR lock deadline (`xmrLockBy`, seconds after the maker's lock) and time estimates. The default direction stays `eth2xmr`.
+2. `POST /v1/swaps` with `direction: "xmr2eth"` carries the taker's key share and proof, view share and a fresh claimer address. The maker saves the record and locks at once, with premium 0.
+3. The taker reads the lock back from the chain (§3a checks, plus: no premium, and at least 5 minutes of the lock window left) and locks XMR to the shared address.
+4. Once the full amount has one confirmation, the maker sends the taker's claimer address a small amount of ETH for gas (the **gas drip**, below). Once it has the required confirmations (§9, never fewer than 10) the maker marks ready.
+5. The taker sends a claim intent (through a relayer, free; it carries no secret), then the claim from its claimer address. The maker reads the revealed share and sweeps the XMR.
+
+**The taker's claim and gas.** The claim carries the taker's key share. It is never given to a relayer or to the maker: either could hold it until the intent deadline, let the maker refund, and still sweep the XMR (§5). The contract's `claim` must come from the claimer address, so that address needs ETH. The maker sends it the drip after the XMR has a confirmation: enough for the claim and a self-sent intent at the current fee cap, plus a quarter. The drip is in the swap terms and in the maker's signature over them, and priced into the quote. The taker sends no claim intent until its claimer address can pay for the claim at current fees, because an intent it could not follow with a reveal would only freeze the maker. If the drip never comes (a maker that went offline before seeing the XMR), the wallet shows the claimer address so the user can top it up from anywhere; otherwise the maker's refund after t2 gives the taker its XMR back. The taker needs no ETH of its own.
+
+**Maker protection (the free option is now the taker's).** The taker may request a swap and never lock XMR, leaving the maker's funds locked and costing it gas. The contract has no taker bond (that would need a contract change), so the limits are off-chain:
+* **Cancel policy:** the taker's XMR must be visible at the shared address (in the pool or mined) within `xmrLockBy` of the maker's lock (default 25 min; at least the 20-minute lock-in plus 5 minutes, since the contract refuses an earlier cancel). After that the maker sends a cancel intent and refunds. A refund is safe for both sides: it reveals the maker's share, so a taker that locked late takes its XMR back. The near-t1 cancel of §8 still applies, and a Monero link that is down past the deadline also cancels.
+* **Gas priced in:** the quote adds the maker's gas in piconero: the larger of the completed path (lock, drip, setReady) and the cancelled one (lock, cancel intent, refund), at the current fee cap with the Ethereum data charge on Arbitrum, plus the drip.
+* **Caps:** at most `maxUnfunded` reverse swaps waiting for XMR (default 2), `maxPerTaker` per client (default the offer maximum; the client is the transport address, stored only as a hash) and `maxExposure` in total (default 2 × the maximum). Quotes live `ttl` seconds (default 120). `/v1/quote` and `/v1/swaps` keep the per-client rate limits of §14.
+* **Windows:** d1 covers the lock window plus the confirmations plus twice the margin, so XMR that arrives at the deadline can still be confirmed before the maker's cancel point.
+
+**Remaining risk for the maker.** A taker with many transport addresses can keep the unfunded slots full and make the maker pay lock, cancel and refund gas each time; the caps and the short lock window bound how much is tied up at once, not the total over time. A taker that locks real XMR and then never claims costs the maker lock, drip, setReady and refund gas while its own XMR waits until t2 (it gets it back, less two Monero fees); the drip is the most such a taker gains. Neither can take the maker's funds.
+
+**Remaining risk for the taker.** The same as for the XMR side of §8 and §12: it must be online to claim between ready (or t1) and t2. If it is offline through t2, the maker refunds and the taker takes its XMR back when it returns. If the maker goes offline after the drip, the taker claims on its own from t1.
+
+**Rules shared with the forward direction:** the 1-hour margin and safe-head finality on Arbitrum (§3), freeze-then-reveal with the crash-safe reveal handling (§12), secrets wiped from finished swaps, and swaps stepping concurrently, nearest deadline first (the XMR lock deadline counts as a deadline). The registry commitment and its slash (§14, REGISTRY.md) are for a maker's XMR lock and do not apply here; neither does the premium of §13.
+
+**Wallet:** a Buy/Sell toggle on the Swap screen; the sell quote shows the XMR to send (gas included), the three waits and the XMR deadline; the progress screen shows the deadline while the XMR is on its way, and the shutdown warning stays up until the swap ends. Registry discovery is for the forward direction only; selling uses the configured maker. CLI: `swapd take -direction xmr2eth -maker URL -value UNITS -max-xmr PICO [-payout ADDR]`.
+
+**Maker config** (`offer.reverse`; the asset is the offer's asset):
+
+    "reverse": {"picoPerUnit": "300000000000000", "min": "1000000000000000", "max": "100000000000000000",
+                "d1": 3600, "d2": 3600, "minConfs": 10, "xmrLockBy": 1500, "spreadBps": 100}
+
+With a live price, `spreadBps` is added to the market rate; without one, `picoPerUnit` is used as is. A token offer without a live price also needs `gasPico`. The maker needs `SWAPD_ETH_KEY` holding the funds it buys with.
+
+**Tests:** unit tests for the lock deadline, the key that sends each transaction, the exposure counts, the quote signature, the taker's term checks and the caps; E2E (`E2E=1`, anvil and Monero regtest): happy path with a restart of both sides, a taker that never locks XMR (the maker cancels before t1), a taker offline after locking (the maker refunds after t2, the taker sweeps its XMR back), a maker offline after the drip (the taker claims from t1; the maker sweeps when it returns), a maker offline before the drip (the taker waits, is topped up and claims), and the caps.
 
 ## Remaining gaps (before an audit / real money)
 1. **Independent audit** of `XmrSwapV3.sol` (and `XmrSwapV2.sol`), `Ed25519.sol` (hand-written assembly; checked by vectors and differential fuzzing, not formally verified) and the daemon.
@@ -195,8 +223,8 @@ Not built because it needs a taker-side XMR lock flow, a maker-side cancel polic
 3. **L2 specifics:** sequencer downtime or censorship near a deadline; forced-inclusion delays (~12 h OP Stack, ~24 h Arbitrum) are longer than our default windows. Arbitrum timestamps can drift ~1 h, so on Arbitrum chains (42161, 42170, 421614) `swapd` uses a 1 h margin and sizes `d1` for it. Other L2s still use the default policy; their margins need to be set and tested.
 4. **Monero reorgs:** ≥ 10 confirmations, scaling with amount and observed reorg depth (§9), but an attacker able to reorg deeper than our count can still rob the ETH side; no reorg tracking after `setReady`; the sweep is considered done at 1 confirmation.
 5. **Daemon robustness:** swaps step concurrently, nearest deadline first, each under its own writer lock, so a stuck step (bounded by the 5-minute step timeout) no longer delays another swap's ETH-side cancel, claim or refund; Monero calls still share one monero-wallet-rpc and wait for each other; metrics exist but no alerting; every accepted `/v1/swaps` request **reserves** maker XMR until its quote expires, so `/v1/quote` and `/v1/swaps` are rate-limited per client (30 and 6 a minute by default), unfunded quotes are capped (`maxOpenQuotes`, default 5) and so is XMR in flight (`maxExposure`, default 4 swaps of the offer's maximum); a spammer with many transport addresses can still hold the open-quote slots until the quotes expire (the short TTL bounds it); key material is wiped best effort: a finished swap's keys move from its record to a separate encrypted store entry (`keys-<id>`, kept in case a Monero reorg undoes the sweep), decoded scalars and keys are zeroed after use, and a reveal's calldata and signed bytes are zeroed once stored. Go strings and garbage-collector copies cannot be overwritten, so this shortens how long secrets stay in memory rather than guaranteeing it.
-6. **Pricing:** live median price with breakers (§14), but prices are last-trade/aggregate values with no depth; an attacker who moves two of four venues can still skew quotes within the deviation and jump limits. Reverse direction (§16) designed, not built.
-7. **Free option:** reduced, not removed. The premium is small and depends on the maker's ack, which is not a proof that XMR was locked (§13). A taker who cancels *before* the ack pays nothing, but cannot cancel during the 20-minute lock-in, so a prompt ack always counts.
+6. **Pricing:** live median price with breakers (§14), but prices are last-trade/aggregate values with no depth; an attacker who moves two of four venues can still skew quotes within the deviation and jump limits. The reverse direction (§16) prices the maker's gas into each quote from the same sources.
+7. **Free option:** reduced, not removed. The premium is small and depends on the maker's ack, which is not a proof that XMR was locked (§13). A taker who cancels *before* the ack pays nothing, but cannot cancel during the 20-minute lock-in, so a prompt ack always counts. In the reverse direction (§16) the taker holds the option and posts nothing; the maker is protected only by caps, a short XMR lock window and gas priced into the quote.
 8. **ERC-20 coverage:** rebasing, fee-on-transfer (rejected), upgradeable tokens that change behavior later; the daemons should use an allowlist (relayer already does).
 9. **Transport:** plain HTTP; Tor onion setup is not built into swapd (bind `listen` and publish yourself). Session Router `.sesh` dialling is built (`swapd/internal/sesh`) and is the wallet's private connection. Signed offer documents and signed quotes exist (§14), and makers are found in the on-chain registry; a separate offer *board* (Satchel) is not built.
 10. **Public testnet soak:** releases are smoke-tested with real swaps on Arbitrum Sepolia and Monero stagenet, but there has been no long soak with many independent makers and takers.

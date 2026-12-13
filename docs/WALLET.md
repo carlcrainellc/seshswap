@@ -20,6 +20,7 @@ No mainnet, no real funds.
 - Send XMR, ETH or USDC to an address you paste (see Send below).
 - Request a quote from a configured maker, run an ETH→XMR swap with the
   existing taker engine, resume unfinished swaps on unlock after a crash or close.
+- Sell XMR for ETH or USDC (XMR→ETH, see Selling XMR below).
 
 ## Run
 
@@ -272,6 +273,34 @@ config. The wallet asks each maker for it with the quote and refuses a quote
 that offers fewer (an older maker). The quote screen shows the count and the
 extra wait. `PUT /v1/settings/confirmations` with
 `{"confirmations":"safer"}` changes it.
+
+## Selling XMR
+
+The Swap screen has a **Buy XMR / Sell XMR** toggle. To sell, enter what you
+want to receive; the quote shows how much XMR you send, including the
+maker's Ethereum gas. You need no ETH: the maker locks its ETH or USDC first
+and later sends a small amount of ETH to a fresh claim address for your
+claim. The payment goes to the wallet's ETH address.
+
+What happens and how long it takes (the quote shows the numbers):
+
+1. The maker locks its ETH or USDC (about a minute).
+2. The wallet sends your XMR to the shared address at once. It must arrive
+   within the lock window (25 minutes by default) of the maker's lock, or the
+   maker cancels and refunds, and your XMR comes back.
+3. After at least 10 Monero confirmations (about 2 minutes each) the maker
+   marks the swap ready and the wallet claims your ETH or USDC.
+
+Keep the wallet running until the swap finishes. Shutting down the computer
+in the middle can lose coins: if you stay offline until the claim window
+ends, the maker refunds and your XMR comes back when you reopen the wallet,
+but you lose the trade. If the maker stops answering after your XMR is
+locked, the wallet claims on its own from t1. If the maker's gas payment
+never arrives, the trade screen shows the claim address; send it a little
+ETH and the wallet claims.
+
+Selling uses the maker in Settings; registry makers are for buying only for
+now. Design and the maker's limits: [DESIGN.md](../DESIGN.md) §16.
 
 ## Bonded makers from the registry
 
