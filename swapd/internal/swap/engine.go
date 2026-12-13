@@ -808,6 +808,19 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			r.Pending = nil
 			return true, nil
 		}
+		if !p.Reveal && p.Kind != "lock" && r.Swap != nil {
+			// An intent, ack or setReady that never landed is moot once the swap
+			// is settled (for example our gas key ran dry and the other side
+			// refunded). Drop it so the swap can move on (sweep or finish).
+			if st, err := e.K.State(ctx, r.SwapID); err == nil && (st.Stage == eth.StatusRefunded || st.Stage == eth.StatusClaimed) {
+				e.logf(r, "%s never mined and the swap is settled; dropping it", p.Kind)
+				r.Pending = nil
+				if !p.Broadcast && e.EthKey != nil {
+					e.K.C.ForgetNonce(e.EthKey.Address(), p.Nonce)
+				}
+				return true, nil
+			}
+		}
 		raw, _ := hex.DecodeString(p.Raw)
 		_, err := e.K.C.SendRaw(ctx, raw)
 		if p.Reveal {
