@@ -69,8 +69,9 @@ func (e *Engine) ClaimCost(ctx context.Context, s *eth.Swap) (*big.Int, error) {
 
 // GasDrip is the ETH the maker sends to the taker's claimer address in an
 // xmr2eth swap once the full XMR amount is visible: enough for the claim and
-// a self-sent claim intent at today's fee cap (twice the base fee plus the
-// tip), plus a quarter.
+// a self-sent claim intent at about one and a quarter times today's fee
+// (5/8 of the fee cap, which is twice the base fee plus the tip). If fees rise
+// before the claim, the claimer address can be topped up.
 func GasDrip(ctx context.Context, c *eth.Client, contract eth.Address, s *eth.Swap) (*big.Int, error) {
 	_, cap, err := c.Fees(ctx)
 	if err != nil {
@@ -83,7 +84,7 @@ func GasDrip(ctx context.Context, c *eth.Client, contract eth.Address, s *eth.Sw
 	gas := c.RevealGasLimit(ctx, contract, n, execGasReveal, GasClaim) + GasIntent
 	d := new(big.Int).Mul(cap, new(big.Int).SetUint64(gas))
 	d.Mul(d, big.NewInt(5))
-	return d.Div(d, big.NewInt(4)), nil
+	return d.Div(d, big.NewInt(8)), nil
 }
 
 // txKey is the key that sends r's transactions: the per-swap claimer key for
