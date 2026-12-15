@@ -142,19 +142,19 @@ func TestReverseTakerOfflineAfterLock(t *testing.T) {
 	check(t, lost == tr.XmrLock.Fee+sweepFees(taker, id), "taker lost only the two Monero network fees (%d)", lost)
 }
 
-func TestReverseMakerOfflineAfterDrip(t *testing.T) {
+func TestReverseMakerOfflineAfterReady(t *testing.T) {
 	e := NewEnv(t)
 	taker, maker := reverseParties(t, e)
 	payout := freshAddr()
 	makerXmr0 := maker.xmrBalance()
 	rec := takeReverse(t, e, taker, maker, halfEth, payout)
 	id := rec.ID
-	e.drive("gas drip mined", 60, func() bool {
+	// the maker drips at the ready depth and marks ready right after
+	e.drive("gas drip and ready mined", 80, func() bool {
 		mr := lockedRecord(maker, id)
-		return mr.DripSent && mr.Pending == nil
+		return mr.DripSent && mr.ReadyMined && mr.Pending == nil
 	}, maker, taker)
-	check(t, !lockedRecord(maker, id).ReadyMined, "maker goes offline before marking ready")
-	// maker offline: the taker claims on its own from t1 on
+	// maker offline from here: the taker claims with the dripped gas, without it
 	revDriveWarp(e, "taker claimed", 80, 300, func() bool { return taker.phase(id) == swap.MClaimed }, taker)
 	bal, _ := e.eth.Balance(e.ctx, payout)
 	check(t, bal.Cmp(halfEth) == 0, "payout received 0.5 ETH without the maker (%s)", bal)
