@@ -1,6 +1,7 @@
 package swap
 
 import (
+	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -83,5 +84,88 @@ func TestReverseExposure(t *testing.T) {
 	}
 	if n := e.CountWhere(func(r *Record) bool { return r.Reverse() }); n != 5 {
 		t.Fatalf("CountWhere %d", n)
+	}
+}
+
+func reverseOwnerRecord(t *testing.T, ceiling *big.Int) *Record {
+	r := refundRecord(t)
+	r.Role, r.Direction, r.Phase = Taker, DirXmr2Eth, TLocked
+	r.Claimer = eth.Address{9}
+	r.GasDrip = ceiling
+	return r
+}
+
+// The taker's threshold is the claim reserve; the drip must cover it, at a flat
+// fee and when fees have risen past the signed ceiling.
+func TestDripCoversTheClaimReserve(t *testing.T) {
+	f, c := newFakeRPC(t, 1000, 1_700_010_000)
+	ctx := context.Background()
+	e := &Engine{Role: Taker, Store: testStore(t), K: &eth.Contract{C: c, Addr: eth.Address{1}, ChainID: big.NewInt(421614)}}
+	reserve, err := ClaimReserve(ctx, c, e.K.Addr)
+	if err != nil || reserve.Sign() <= 0 {
+		t.Fatalf("reserve %v %v", reserve, err)
+	}
+	r := reverseOwnerRecord(t, DripCeiling(reserve))
+	amt, err := e.dripAmount(ctx, r)
+	if err != nil || amt.Cmp(DripFor(reserve)) != 0 || amt.Cmp(reserve) < 0 {
+		t.Fatalf("flat fee: drip %v for reserve %v (%v)", amt, reserve, err)
+	}
+	if amt.Cmp(r.GasDrip) > 0 {
+		t.Fatal("the usual drip is above the signed ceiling")
+	}
+	// fees triple: the usual amount would pass the ceiling, but the claim still has to be payable
+	f.mu.Lock()
+	f.head["baseFeePerGas"] = "0x11e1a300"
+	f.mu.Unlock()
+	reserve2, _ := ClaimReserve(ctx, c, e.K.Addr)
+	if reserve2.Cmp(reserve) <= 0 {
+		t.Fatal("fee did not rise")
+	}
+	amt2, err := e.dripAmount(ctx, r)
+	if err != nil || amt2.Cmp(reserve2) < 0 {
+		t.Fatalf("fees up: drip %v below the reserve %v (%v)", amt2, reserve2, err)
+	}
+	// the taker's check uses the same reserve
+	tk := &Engine{Role: Maker, Store: testStore(t), K: e.K}
+	rr := &Record{Role: Maker, Direction: DirXmr2Eth, Claimer: eth.Address{9}, Swap: r.Swap}
+	f.mu.Lock()
+	f.balance = "0x" + new(big.Int).Sub(reserve2, big.NewInt(1)).Text(16)
+	f.mu.Unlock()
+	if ok, err := tk.revealGasReady(ctx, rr); ok || err != nil {
+		t.Fatalf("one wei short of the reserve: ready=%v err=%v", ok, err)
+	}
+	f.mu.Lock()
+	f.balance = "0x" + amt2.Text(16)
+	f.mu.Unlock()
+	if ok, err := tk.revealGasReady(ctx, rr); !ok || err != nil {
+		t.Fatalf("holding the drip: ready=%v err=%v", ok, err)
+	}
+}
+
+// A drip that could not be built (node error) is tried again on the next step.
+func TestDripRetriedAfterFailedBuild(t *testing.T) {
+	f, c := newFakeRPC(t, 1000, 1_700_010_000)
+	ctx := context.Background()
+	gas, _ := eth.NewKey()
+	e := &Engine{Role: Taker, Store: testStore(t), K: &eth.Contract{C: c, Addr: eth.Address{1}, ChainID: big.NewInt(421614)}, EthKey: gas}
+	reserve, _ := ClaimReserve(ctx, c, e.K.Addr)
+	r := reverseOwnerRecord(t, DripCeiling(reserve))
+	f.mu.Lock()
+	f.failEstimate = true
+	f.mu.Unlock()
+	if err := e.drip(ctx, r); err == nil {
+		t.Fatal("want the build error")
+	}
+	if r.DripSent || r.Pending != nil || f.sentCount() != 0 {
+		t.Fatalf("a failed drip must leave nothing behind: sent=%v pending=%v", r.DripSent, r.Pending)
+	}
+	f.mu.Lock()
+	f.failEstimate = false
+	f.mu.Unlock()
+	if err := e.drip(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if !r.DripSent || r.Pending == nil || r.Pending.Kind != "gas-drip" || f.sentCount() != 1 {
+		t.Fatalf("retry: sent=%v pending=%+v txs=%d", r.DripSent, r.Pending, f.sentCount())
 	}
 }

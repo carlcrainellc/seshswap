@@ -279,8 +279,8 @@ extra wait. `PUT /v1/settings/confirmations` with
 The Swap screen has a **Buy XMR / Sell XMR** toggle. To sell, enter what you
 want to receive; the quote shows how much XMR you send, including the
 maker's Ethereum gas. You need no ETH: the maker locks its ETH or USDC first
-and later sends a small amount of ETH to a fresh claim address for your
-claim. The payment goes to the wallet's ETH address.
+and, once your XMR is confirmed, sends a small amount of ETH to a fresh claim
+address for your claim. The payment goes to the wallet's ETH address.
 
 What happens and how long it takes (the quote shows the numbers):
 

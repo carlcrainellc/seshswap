@@ -16,11 +16,13 @@ import (
 // fakeRPC is a minimal JSON-RPC node for engine tests. It records every
 // request body so tests can check what a node was shown.
 type fakeRPC struct {
-	mu     sync.Mutex
-	bodies []string
-	sent   []string
-	head   map[string]any // block returned for "latest"
-	blocks map[string]map[string]any
+	mu           sync.Mutex
+	bodies       []string
+	sent         []string
+	head         map[string]any // block returned for "latest"
+	blocks       map[string]map[string]any
+	failEstimate bool   // eth_estimateGas returns an error
+	balance      string // eth_getBalance result (default 0x0)
 }
 
 func newFakeRPC(t *testing.T, number, timestamp uint64) (*fakeRPC, *eth.Client) {
@@ -51,7 +53,17 @@ func newFakeRPC(t *testing.T, number, timestamp uint64) (*fakeRPC, *eth.Client) 
 		case "eth_maxPriorityFeePerGas":
 			res = "0x1"
 		case "eth_estimateGas":
+			if f.failEstimate {
+				f.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "node unavailable"}})
+				return
+			}
 			res = "0x30000"
+		case "eth_getBalance":
+			res = "0x0"
+			if f.balance != "" {
+				res = f.balance
+			}
 		case "eth_call":
 			f.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "execution reverted"}})

@@ -30,9 +30,6 @@ const (
 	// ReverseLockMargin: the taker locks XMR only if at least this much of the
 	// maker's XMR lock window is left, so its lock is seen before the cancel.
 	ReverseLockMargin = 5 * 60
-	// GasIntent is the gas a claim intent may use when the taker has to send it
-	// itself (relayers send it for free otherwise).
-	GasIntent = 150_000
 )
 
 // ReverseLockBy is the chain time by which the taker's XMR must be visible at
@@ -57,34 +54,68 @@ func (e *Engine) claimGas(ctx context.Context, s *eth.Swap) uint64 {
 	return e.K.C.RevealGasLimit(ctx, e.K.Addr, n, execGasReveal, GasClaim)
 }
 
-// ClaimCost is what the taker's claim costs at most at current fees (gas
-// limit times the fee cap the transaction would be signed with).
-func (e *Engine) ClaimCost(ctx context.Context, s *eth.Swap) (*big.Int, error) {
-	_, cap, err := e.K.C.Fees(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return new(big.Int).Mul(cap, new(big.Int).SetUint64(e.claimGas(ctx, s))), nil
+// claimDataLen is the calldata length of a claim.
+func claimDataLen() int {
+	z := func() *big.Int { return new(big.Int) }
+	return len(eth.EncodeClaim(&eth.Swap{ClaimKey: z(), RefundKey: z(), Value: z()}, big.NewInt(1), eth.Address{}))
 }
 
-// GasDrip is the ETH the maker sends to the taker's claimer address in an
-// xmr2eth swap once the full XMR amount is visible: enough for the claim and
-// a self-sent claim intent at about one and a quarter times today's fee
-// (5/8 of the fee cap, which is twice the base fee plus the tip). If fees rise
-// before the claim, the claimer address can be topped up.
-func GasDrip(ctx context.Context, c *eth.Client, contract eth.Address, s *eth.Swap) (*big.Int, error) {
+// ClaimReserve is what the taker's claim costs at most at current fees: the
+// gas limit it would be signed with times the fee cap. The taker sends no
+// claim intent until its claimer address holds this much, and the maker's
+// gas drip is built on the same number.
+func ClaimReserve(ctx context.Context, c *eth.Client, contract eth.Address) (*big.Int, error) {
 	_, cap, err := c.Fees(ctx)
 	if err != nil {
 		return nil, err
 	}
-	n := 4 + 13*32
-	if s != nil {
-		n = len(eth.EncodeClaim(s, big.NewInt(1), eth.Address{}))
+	gas := c.RevealGasLimit(ctx, contract, claimDataLen(), execGasReveal, GasClaim)
+	return new(big.Int).Mul(cap, new(big.Int).SetUint64(gas)), nil
+}
+
+// ClaimCost is ClaimReserve for this engine's contract.
+func (e *Engine) ClaimCost(ctx context.Context, _ *eth.Swap) (*big.Int, error) {
+	return ClaimReserve(ctx, e.K.C, e.K.Addr)
+}
+
+// The gas drip is the ETH the maker sends to the taker's claimer address once
+// the XMR has the confirmations for setReady. It is the claim reserve at the
+// time of sending plus half again, so a moderate fee rise before the claim
+// does not leave the taker short. The quote signs a ceiling (twice the
+// reserve at quote time) and prices the usual amount. If fees have risen past
+// the ceiling by the time the maker sends, it sends the current reserve plus a
+// quarter instead: the taker's threshold is always the reserve itself.
+
+// DripFor is the amount the maker sends for a claim reserve.
+func DripFor(reserve *big.Int) *big.Int {
+	d := new(big.Int).Mul(reserve, big.NewInt(3))
+	return d.Div(d, big.NewInt(2))
+}
+
+// DripCeiling is the most the maker commits to in its signed quote.
+func DripCeiling(reserve *big.Int) *big.Int { return new(big.Int).Lsh(reserve, 1) }
+
+// dripAmount is what to send now for r: DripFor the reserve at current fees,
+// held to the signed ceiling unless the claim would otherwise be unaffordable.
+func (e *Engine) dripAmount(ctx context.Context, r *Record) (*big.Int, error) {
+	reserve, err := e.ClaimCost(ctx, r.Swap)
+	if err != nil {
+		return nil, err
 	}
-	gas := c.RevealGasLimit(ctx, contract, n, execGasReveal, GasClaim) + GasIntent
-	d := new(big.Int).Mul(cap, new(big.Int).SetUint64(gas))
-	d.Mul(d, big.NewInt(5))
-	return d.Div(d, big.NewInt(8)), nil
+	amt := DripFor(reserve)
+	if r.GasDrip != nil && r.GasDrip.Sign() > 0 && amt.Cmp(r.GasDrip) > 0 {
+		floor := new(big.Int).Mul(reserve, big.NewInt(5))
+		floor.Div(floor, big.NewInt(4))
+		amt = bigMax(r.GasDrip, floor)
+	}
+	return amt, nil
+}
+
+func bigMax(a, b *big.Int) *big.Int {
+	if a.Cmp(b) >= 0 {
+		return a
+	}
+	return b
 }
 
 // txKey is the key that sends r's transactions: the per-swap claimer key for
@@ -128,25 +159,35 @@ func (e *Engine) revealGasReady(ctx context.Context, r *Record) (bool, error) {
 	return bal.Cmp(need) >= 0, nil
 }
 
-// drip (xmr2eth maker) sends the taker's claimer address the agreed gas
-// money, once. It is skipped when the address already holds that much.
+// drip (xmr2eth maker) sends the taker's claimer address its gas money, once
+// the XMR has the confirmations for setReady. It is skipped when the address
+// already holds that much. DripSent is set before the transfer is built so a
+// crash after it is stored can't send twice, and cleared again if the transfer
+// could not be stored, so the next step tries again.
 func (e *Engine) drip(ctx context.Context, r *Record) error {
-	r.DripSent = true // set before sending, like an approve: at most once
-	amt := r.GasDrip
-	if amt == nil || amt.Sign() <= 0 {
-		return nil
+	amt, err := e.dripAmount(ctx, r)
+	if err != nil {
+		return err
 	}
 	if bal, err := e.K.C.Balance(ctx, r.Claimer); err == nil && bal.Cmp(amt) >= 0 {
+		r.DripSent = true
 		return nil
 	}
 	if e.EthKey == nil {
 		return errors.New("no ETH key to send the gas drip")
 	}
-	e.logf(r, "full XMR amount visible; sending %s wei to the taker's claimer address for its claim gas", amt)
+	e.logf(r, "XMR confirmed; sending %s wei to the taker's claimer address for its claim gas", amt)
 	k := *e.K
 	k.Addr = r.Claimer
 	tmp := &Engine{Role: e.Role, Store: e.Store, K: &k, Logf: e.Logf, CrashAfterIntent: e.CrashAfterIntent}
-	return tmp.sendIntent(ctx, r, "gas-drip", e.EthKey, amt, nil, r.Phase)
+	r.DripSent = true
+	if err := tmp.sendIntent(ctx, r, "gas-drip", e.EthKey, amt, nil, r.Phase); err != nil {
+		if !errors.Is(err, errCrashed) {
+			r.DripSent = false
+		}
+		return err
+	}
+	return nil
 }
 
 // ReverseExposure (xmr2eth maker) sums the asset value in unfinished reverse
@@ -191,8 +232,8 @@ func (e *Engine) CountWhere(fn func(r *Record) bool) int {
 // stepReverseOwner is the xmr2eth maker's step while the swap is PENDING
 // before t1 (the maker is the owner and locked first):
 //
-//	gas drip     once the full XMR amount has a confirmation
-//	setReady     once it has the required confirmations (never fewer than 10)
+//	gas drip     once the full XMR amount has the required confirmations
+//	setReady     right after, with the same confirmations (never fewer than 10)
 //	cancel       after the lock-in, if the XMR is not visible by ReverseLockBy,
 //	             if our lock does not match the terms, or when t1 is near
 func (e *Engine) stepReverseOwner(ctx context.Context, r *Record, state *eth.State, now uint64) error {
@@ -213,8 +254,8 @@ func (e *Engine) stepReverseOwner(ctx context.Context, r *Record, state *eth.Sta
 		e.logf(r, "cannot check the shared XMR (%v) and the lock window is over; cancelling", ferr)
 		return e.cancelIntent(ctx, r, now)
 	}
-	if r.LockMismatch == "" && r.XmrMinedAmt >= r.XMR && !r.DripSent {
-		return e.drip(ctx, r)
+	if r.LockMismatch == "" && funds >= r.XMR && !r.DripSent {
+		return e.drip(ctx, r) // same depth as setReady: a shallow reorg can't take it
 	}
 	if funds >= r.XMR && r.LockMismatch == "" {
 		e.logf(r, "XMR at shared address confirmed (%d >= %d piconero, %d+ confs); marking ready", funds, r.XMR, need)

@@ -164,12 +164,13 @@ func (m *Maker) reverseGas(ctx context.Context, mid *big.Int) (wei, drip *big.In
 	if l1, err := c.L1GasComponent(ctx, m.Engine.K.Addr, 600); err == nil {
 		units += 3 * l1 // three contract calls with about this much data each
 	}
-	drip, err = swap.GasDrip(ctx, c, m.Engine.K.Addr, nil)
+	reserve, err := swap.ClaimReserve(ctx, c, m.Engine.K.Addr)
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	drip = swap.DripCeiling(reserve) // signed; the usual amount sent is lower and is what the quote prices
 	wei = new(big.Int).Mul(cap, new(big.Int).SetUint64(units))
-	wei.Add(wei, drip)
+	wei.Add(wei, swap.DripFor(reserve))
 	var p *big.Int
 	switch {
 	case m.Oracle != nil:
