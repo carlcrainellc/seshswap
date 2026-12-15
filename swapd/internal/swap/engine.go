@@ -245,6 +245,8 @@ type Engine struct {
 	// CrashAfterIntent (tests only): if it returns true for an intent kind, the
 	// engine stops right after persisting the intent, as if the process died.
 	CrashAfterIntent func(kind string) bool
+	// testSharedFunds (tests only) replaces the Monero check of the shared address.
+	testSharedFunds func(r *Record, confs uint64) (uint64, bool, error)
 	// OnLocked (taker) is called after the lock is mined, to tell the maker the tx hash.
 	OnLocked func(id, makerURL string, tx eth.Hash)
 	// BeforeRefund (taker, optional) runs before a refund is signed, on the
@@ -644,7 +646,8 @@ func (e *Engine) sendIntent(ctx context.Context, r *Record, kind string, key *et
 	}
 	raw, h := tx.Sign(key)
 	prevPhase, prevLock := r.Phase, r.LockTx
-	r.Pending = &PendingTx{Kind: kind, Raw: hex.EncodeToString(raw), Hash: h}
+	r.Pending = &PendingTx{Kind: kind, Raw: hex.EncodeToString(raw), Hash: h, Nonce: tx.Nonce, Gas: tx.Gas,
+		FeeCap: tx.FeeCap.String(), TipCap: tx.TipCap.String(), SentAt: time.Now().Unix()}
 	r.Phase = next
 	if kind == "lock" {
 		r.LockTx = h
@@ -813,6 +816,9 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 			r.Pending = nil
 			return true, nil
 		}
+		if p.Kind == "gas-drip" {
+			return e.settleDrip(ctx, r, p, now)
+		}
 		if !p.Reveal && p.Kind != "lock" && r.Swap != nil {
 			// An intent, ack or setReady that never landed is moot once the swap
 			// is settled (for example our gas key ran dry and the other side
@@ -938,6 +944,9 @@ func (e *Engine) shared(r *Record) (*keys.Shared, keys.Scalar, error) {
 // sharedFunds reports how much of the agreed amount is at the shared address with >= confs
 // confirmations and no unlock_time (a lock far in the future would freeze the coins).
 func (e *Engine) sharedFunds(ctx context.Context, r *Record, confs uint64) (ok uint64, seen bool, err error) {
+	if e.testSharedFunds != nil {
+		return e.testSharedFunds(r, confs)
+	}
 	sh, my, err := e.shared(r)
 	if err != nil {
 		return 0, false, err
@@ -1179,6 +1188,9 @@ func (e *Engine) TakerHeld() (ethWei *big.Int, tokens map[eth.Address]*big.Int, 
 			continue
 		}
 		open++
+		if r.Role == Taker && r.Reverse() && !r.DripSent && r.GasDrip != nil {
+			ethWei.Add(ethWei, r.GasDrip) // the gas drip still to send (its signed ceiling)
+		}
 		if r.Role != Taker || (r.Phase != TNegotiated && r.Phase != TLocking) {
 			continue
 		}

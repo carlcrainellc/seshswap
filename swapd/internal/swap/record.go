@@ -80,6 +80,7 @@ type PendingTx struct {
 	Gas       uint64 `json:"gas,omitempty"`    // gas limit signed
 	FeeCap    string `json:"feeCap,omitempty"` // decimal wei, for a same-nonce cancel
 	TipCap    string `json:"tipCap,omitempty"`
+	SentAt    int64  `json:"sentAt,omitempty"` // unix time it was signed (wall clock)
 }
 
 // Record is everything a daemon needs to finish (or safely abort) one swap.
@@ -109,11 +110,14 @@ type Record struct {
 	Direction string       `json:"direction,omitempty"` // DirEth2Xmr (default) or DirXmr2Eth: who is the maker
 
 	// xmr2eth only (see reverse.go)
-	XmrLockBy  uint64   `json:"xmrLockBy,omitempty"`  // seconds after the ETH lock for the taker's XMR to appear
-	GasDrip    *big.Int `json:"gasDrip,omitempty"`    // wei the maker sends the taker's claimer for its claim gas
-	DripSent   bool     `json:"dripSent,omitempty"`   // maker: gas drip sent (or not needed)
-	Client     string   `json:"client,omitempty"`     // maker: hashed transport address of the taker (per-taker caps)
-	GasWaiting bool     `json:"gasWaiting,omitempty"` // taker: claim waits for gas at the claimer address
+	XmrLockBy    uint64     `json:"xmrLockBy,omitempty"` // seconds after the ETH lock for the taker's XMR to appear
+	GasDrip      *big.Int   `json:"gasDrip,omitempty"`   // wei the maker sends the taker's claimer for its claim gas
+	DripSent     bool       `json:"dripSent,omitempty"`  // maker: gas drip sent (or not needed)
+	DripSends    int        `json:"dripSends,omitempty"`
+	SkippedLocks []eth.Hash `json:"skippedLocks,omitempty"` // maker: locks to our claimer that did not match the terms  // maker: gas drip transfers signed so far
+	DripAmt      *big.Int   `json:"dripAmt,omitempty"`      // maker: wei in the last gas drip signed
+	Client       string     `json:"client,omitempty"`       // maker: hashed transport address of the taker (per-taker caps)
+	GasWaiting   bool       `json:"gasWaiting,omitempty"`   // taker: claim waits for gas at the claimer address
 
 	// key material (secret)
 	MySpend    string `json:"mySpend"`              // scalar hex

@@ -2,8 +2,11 @@ package swap
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
 	"github.com/carlcrainellc/seshswap/swapd/internal/keys"
@@ -163,12 +166,23 @@ func (e *Engine) revealGasReady(ctx context.Context, r *Record) (bool, error) {
 	return bal.Cmp(need) >= 0, nil
 }
 
+// maxDripSends bounds the gas drip transfers the maker signs for one swap: a
+// first one and a few more after a drop (the node lost it, or it sat unmined).
+const maxDripSends = 3
+
+// dripTimeout is how long a broadcast gas drip may stay unmined before it is
+// replaced at the same nonce and dropped, so it can't hold up setReady.
+const dripTimeout = 10 * 60
+
 // drip (xmr2eth maker) sends the taker's claimer address its gas money, once
 // the XMR has the confirmations for setReady. It is skipped when the address
-// already holds that much. DripSent is set before the transfer is built so a
-// crash after it is stored can't send twice, and cleared again if the transfer
-// could not be stored, so the next step tries again.
+// already holds that much. DripSent is set before the transfer is stored so a
+// crash after that can't send twice; it is cleared again if the transfer could
+// not be stored or the node did not take it, so a later step may try again.
 func (e *Engine) drip(ctx context.Context, r *Record) error {
+	if r.DripSends >= maxDripSends {
+		return fmt.Errorf("gas drip already signed %d times", r.DripSends)
+	}
 	amt, err := e.dripAmount(ctx, r)
 	if err != nil {
 		return err
@@ -184,14 +198,76 @@ func (e *Engine) drip(ctx context.Context, r *Record) error {
 	k := *e.K
 	k.Addr = r.Claimer
 	tmp := &Engine{Role: e.Role, Store: e.Store, K: &k, Logf: e.Logf, CrashAfterIntent: e.CrashAfterIntent}
-	r.DripSent = true
+	prevAmt := r.DripAmt
+	r.DripSent, r.DripAmt = true, amt
+	r.DripSends++
 	if err := tmp.sendIntent(ctx, r, "gas-drip", e.EthKey, amt, nil, r.Phase); err != nil {
 		if !errors.Is(err, errCrashed) {
-			r.DripSent = false
+			r.DripSent, r.DripAmt = false, prevAmt
+			r.DripSends--
 		}
 		return err
 	}
+	if p := r.Pending; p != nil && !p.Broadcast {
+		if known, err := e.K.C.TxKnown(ctx, p.Hash); err != nil || !known {
+			e.dropDrip(r, "the node did not accept it", true)
+			return errors.New("the node did not accept the gas drip")
+		}
+		p.Broadcast = true
+	}
 	return nil
+}
+
+// settleDrip handles an unmined gas drip. One the node does not know is dropped
+// and its nonce given back. One the node holds stays until the cancel, the t2
+// refund or setReady can't wait any longer; then it is replaced by a same-nonce
+// no-op and dropped. DripSent is cleared after a drop, so one more drip may go.
+func (e *Engine) settleDrip(ctx context.Context, r *Record, p *PendingTx, now uint64) (bool, error) {
+	known, err := e.K.C.TxKnown(ctx, p.Hash)
+	if err != nil {
+		return false, err
+	}
+	if !known {
+		raw, _ := hex.DecodeString(p.Raw)
+		if _, err := e.K.C.SendRaw(ctx, raw); err == nil || alreadyKnown(err) {
+			p.Broadcast = true
+			if !e.dripDue(r, p, now) {
+				return false, nil
+			}
+		} else {
+			e.dropDrip(r, "the node does not know it", true)
+			return true, nil
+		}
+	}
+	if !e.dripDue(r, p, now) {
+		return false, nil
+	}
+	e.cancelSameNonce(ctx, r, p)
+	e.dropDrip(r, "it is still unmined and the swap can't wait for it", false)
+	return true, nil
+}
+
+// dripDue: an unmined gas drip must give way (cancel, refund or setReady due).
+func (e *Engine) dripDue(r *Record, p *PendingTx, now uint64) bool {
+	s := r.Swap
+	if s == nil {
+		return false
+	}
+	late := now >= ReverseLockBy(r) && r.XmrSeenAmt < r.XMR
+	stale := p.SentAt != 0 && time.Now().Unix() >= p.SentAt+dripTimeout
+	return late || stale || r.LockMismatch != "" || now >= s.T2 || now+2*e.Policy.Margin >= s.T1
+}
+
+func (e *Engine) dropDrip(r *Record, why string, giveBackNonce bool) {
+	p := r.Pending
+	r.Pending, r.DripSent = nil, false
+	if p == nil {
+		return
+	}
+	if giveBackNonce {
+		e.forgetNonce(r, p.Nonce)
+	}
+	e.logf(r, "dropping the gas drip %s: %s", p.Hash.Hex(), why)
 }
 
 // ReverseExposure (xmr2eth maker) sums the asset value in unfinished reverse
@@ -258,8 +334,17 @@ func (e *Engine) stepReverseOwner(ctx context.Context, r *Record, state *eth.Sta
 		e.logf(r, "cannot check the shared XMR (%v) and the lock window is over; cancelling", ferr)
 		return e.cancelIntent(ctx, r, now)
 	}
-	if r.LockMismatch == "" && funds >= r.XMR && !r.DripSent {
-		return e.drip(ctx, r) // same depth as setReady: a shallow reorg can't take it
+	if r.LockMismatch == "" && funds >= r.XMR && !r.DripSent && r.DripSends < maxDripSends {
+		// same depth as setReady: a shallow reorg can't take it
+		err := e.drip(ctx, r)
+		switch {
+		case errors.Is(err, errCrashed):
+			return err
+		case err != nil:
+			e.logf(r, "gas drip not sent (%v); marking ready anyway, the taker can top up its claimer address", err)
+		case r.Pending != nil:
+			return nil // setReady follows once the drip is mined
+		}
 	}
 	if funds >= r.XMR && r.LockMismatch == "" {
 		e.logf(r, "XMR at shared address confirmed (%d >= %d piconero, %d+ confs); marking ready", funds, r.XMR, need)

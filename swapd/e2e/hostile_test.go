@@ -458,7 +458,7 @@ func TestHostileTakerBadLocks(t *testing.T) {
 				return
 			}
 			_ = maker.eng.Update(rec.ID, func(r *swap.Record) error { r.LockHint = eth.Hash(rc.Logs[0].TxHash); return nil })
-			e.drive("maker rejects", 10, func() bool { return maker.phase(rec.ID) == swap.MAborted }, maker)
+			lockIgnoredThenExpires(t, e, maker, rec.ID)
 			check(t, lockedRecord(maker, rec.ID).XmrLock == nil, "maker locked no XMR (%s)", c.name)
 		})
 	}

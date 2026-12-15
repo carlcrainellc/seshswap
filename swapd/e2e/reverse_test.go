@@ -93,7 +93,8 @@ func TestReverseHappyPathWithRestarts(t *testing.T) {
 	tr := lockedRecord(taker, id)
 	cb, _ := e.eth.Balance(e.ctx, tr.Claimer)
 	mr := lockedRecord(maker, id)
-	check(t, mr.DripSent && cb.Sign() >= 0 && cb.Cmp(mr.GasDrip) < 0, "the claim was paid from the maker's gas drip (%s wei left of %s)", cb, mr.GasDrip)
+	check(t, mr.DripSent && mr.DripAmt != nil && mr.DripAmt.Cmp(mr.GasDrip) <= 0 && cb.Sign() >= 0 && cb.Cmp(mr.DripAmt) < 0,
+		"the claim was paid from the maker's gas drip (%s wei left of %s sent; ceiling %s)", cb, mr.DripAmt, mr.GasDrip)
 
 	e.drive("maker swept", 60, func() bool { return maker.phase(id) == swap.PDone }, maker, taker)
 	e.mineXMR(2)

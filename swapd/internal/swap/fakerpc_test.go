@@ -23,6 +23,8 @@ type fakeRPC struct {
 	blocks       map[string]map[string]any
 	failEstimate bool   // eth_estimateGas returns an error
 	balance      string // eth_getBalance result (default 0x0)
+	failSend     bool   // eth_sendRawTransaction returns an error
+	knownTx      bool   // eth_getTransactionByHash finds every hash (unmined)
 }
 
 func newFakeRPC(t *testing.T, number, timestamp uint64) (*fakeRPC, *eth.Client) {
@@ -69,9 +71,19 @@ func newFakeRPC(t *testing.T, number, timestamp uint64) (*fakeRPC, *eth.Client) 
 			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "execution reverted"}})
 			return
 		case "eth_sendRawTransaction":
+			if f.failSend {
+				f.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "max fee per gas less than block base fee"}})
+				return
+			}
 			f.sent = append(f.sent, string(b))
 			res = fmt.Sprintf("0x%064x", len(f.sent))
-		case "eth_getTransactionReceipt", "eth_getTransactionByHash":
+		case "eth_getTransactionByHash":
+			res = nil
+			if f.knownTx {
+				res = map[string]any{"hash": req.Params[0]}
+			}
+		case "eth_getTransactionReceipt":
 			res = nil
 		default:
 			res = "0x0"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/carlcrainellc/seshswap/swapd/internal/exitpay"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
@@ -62,7 +63,7 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 
 	switch r.Phase {
 	case MNegotiated:
-		ev, err := e.findLock(ctx, r, head)
+		ev, err := e.findLock(ctx, r, head, now)
 		if err != nil {
 			return err
 		}
@@ -75,11 +76,6 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 		}
 		if final, err := e.blockFinal(ctx, r, head, ev.Block); err != nil || !final {
 			return err
-		}
-		if err := e.validateLock(r, ev.Swap, ev.ID, now); err != nil {
-			e.logf(r, "rejecting lock %s: %v", ev.ID.Hex(), err)
-			r.Phase = MAborted
-			return nil
 		}
 		r.Swap, r.SwapID = ev.Swap, ev.ID
 		e.logf(r, "taker locked %s in swap %s (t1=%d t2=%d)", ev.Swap.Value, ev.ID.Hex(), ev.Swap.T1, ev.Swap.T2)
@@ -224,38 +220,74 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 	return nil
 }
 
-func (e *Engine) findLock(ctx context.Context, r *Record, head *eth.Head) (*eth.Event, error) {
+// findLock finds the taker's lock: first in the transaction the taker named,
+// then in our contract's logs since StartBlock.
+func (e *Engine) findLock(ctx context.Context, r *Record, head *eth.Head, now uint64) (*eth.Event, error) {
 	if r.LockHint != (eth.Hash{}) {
-		rc, err := e.K.C.Receipt(ctx, r.LockHint)
-		if err != nil || rc == nil || !rc.OK() {
+		evs, err := e.hintedLocks(ctx, r)
+		if err != nil {
 			return nil, err
 		}
-		for _, l := range rc.Logs {
-			if l.Address == e.K.Addr && len(l.Topics) == 2 && l.Topics[0] == eth.Hash(eth.TopicLocked) {
-				evs, err := e.K.Events(ctx, l.Topics[1], rc.Block(), rc.Block())
-				if err != nil {
-					return nil, err
-				}
-				for i := range evs {
-					if evs[i].Kind == "Locked" && evs[i].Swap.Claimer == r.Claimer {
-						return &evs[i], nil
-					}
-				}
-			}
+		if ev := e.pickLock(r, evs, now); ev != nil {
+			return ev, nil
 		}
-		return nil, nil
 	}
 	evs, err := e.K.LockedEvents(ctx, r.StartBlock, head.Number)
 	if err != nil {
 		return nil, err
 	}
-	for i := range evs {
-		if evs[i].Swap.Claimer == r.Claimer {
-			return &evs[i], nil
+	return e.pickLock(r, evs, now), nil
+}
+
+// hintedLocks reads the Locked events for our claimer from the transaction the
+// taker named.
+func (e *Engine) hintedLocks(ctx context.Context, r *Record) ([]eth.Event, error) {
+	rc, err := e.K.C.Receipt(ctx, r.LockHint)
+	if err != nil || rc == nil || !rc.OK() {
+		return nil, err
+	}
+	var out []eth.Event
+	for _, l := range rc.Logs {
+		if l.Address == e.K.Addr && len(l.Topics) == 2 && l.Topics[0] == eth.Hash(eth.TopicLocked) {
+			evs, err := e.K.Events(ctx, l.Topics[1], rc.Block(), rc.Block())
+			if err != nil {
+				return nil, err
+			}
+			for _, ev := range evs {
+				if ev.Kind == "Locked" {
+					out = append(out, ev)
+				}
+			}
 		}
 	}
-	return nil, nil
+	return out, nil
 }
+
+// pickLock returns the first Locked event for our claimer that matches the
+// agreed terms. Anyone can lock to our claimer address once it is public, so a
+// lock that does not match is skipped (and logged once), not taken as the
+// taker's answer.
+func (e *Engine) pickLock(r *Record, evs []eth.Event, now uint64) *eth.Event {
+	for i := range evs {
+		ev := &evs[i]
+		if ev.Swap == nil || ev.Swap.Claimer != r.Claimer {
+			continue
+		}
+		err := e.validateLock(r, ev.Swap, ev.ID, now)
+		if err == nil {
+			return ev
+		}
+		if !slices.Contains(r.SkippedLocks, ev.ID) {
+			e.logf(r, "ignoring lock %s to our claimer address: %v", ev.ID.Hex(), err)
+			if len(r.SkippedLocks) < maxSkippedLocks {
+				r.SkippedLocks = append(r.SkippedLocks, ev.ID)
+			}
+		}
+	}
+	return nil
+}
+
+const maxSkippedLocks = 16
 
 // validateLock checks the taker locked exactly what was agreed.
 // It works on the swap as decoded from the chain (receipt log or log scan of OUR
@@ -419,6 +451,20 @@ func (e *Engine) claim(ctx context.Context, r *Record, now, deadline uint64) err
 	// taker, who would then refund and sweep the XMR. We submit it ourselves
 	// with the gas key (required for makers), fee 0.
 	if r.Reverse() {
+		// A self-sent claim intent spends from the drip: check again that the
+		// claimer can still pay for the claim before signing it.
+		ok, err := e.revealGasReady(ctx, r)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if !r.GasWaiting {
+				e.logf(r, "not enough ETH left at our claimer address %s for the claim; waiting for a top-up", r.Claimer.Hex())
+			}
+			r.GasWaiting = true
+			return nil
+		}
+		r.GasWaiting = false
 		return e.claimReverse(ctx, r, to, now, deadline)
 	}
 	if e.EthKey == nil {

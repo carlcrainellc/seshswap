@@ -3,6 +3,7 @@ package e2e
 import (
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/carlcrainellc/seshswap/swapd/internal/api"
 	"github.com/carlcrainellc/seshswap/swapd/internal/eth"
@@ -224,8 +225,19 @@ func TestMakerRejectsUnderpaidLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = maker.eng.Update(rec.ID, func(r *swap.Record) error { r.LockHint = eth.Hash(rc.Logs[0].TxHash); return nil })
-	e.drive("maker rejects", 10, func() bool { return maker.phase(rec.ID) == swap.MAborted }, maker)
+	lockIgnoredThenExpires(t, e, maker, rec.ID)
 	check(t, lockedRecord(maker, rec.ID).XmrLock == nil, "maker locked no XMR for an underpaid lock")
+}
+
+// lockIgnoredThenExpires: a lock that does not match the terms is skipped (it
+// may be someone else's lock to the same claimer address); the maker keeps
+// waiting for the agreed one and aborts only when the quote expires.
+func lockIgnoredThenExpires(t *testing.T, e *Env, maker *Party, id string) {
+	t.Helper()
+	e.drive("maker skips the lock", 10, func() bool { return len(lockedRecord(maker, id).SkippedLocks) > 0 }, maker)
+	check(t, maker.phase(id) == swap.MNegotiated, "maker ignored the lock and still waits for the agreed one (%s)", maker.phase(id))
+	_ = maker.eng.Update(id, func(r *swap.Record) error { r.Expires = time.Now().Unix() - 1; return nil })
+	e.drive("maker aborts at expiry", 10, func() bool { return maker.phase(id) == swap.MAborted }, maker)
 }
 
 // ERC-20 swap with a USDT-style token (transfer/transferFrom/approve declared with
