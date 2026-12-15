@@ -62,7 +62,10 @@ func startRouterLife(cfg *config, dir string) func() {
 		fmt.Println("Balances and Get test coins work without it.")
 		return noop
 	}
-	stopWatcher(dir)
+	registerEngine()
+	if others := otherEngines(); len(others) == 0 {
+		stopWatcher(dir) // a watcher left by an earlier run; not one that belongs to a running SeshSwap
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -81,6 +84,17 @@ func startRouterLife(cfg *config, dir string) func() {
 	return func() {
 		cancel()
 		<-done
+		unregisterEngine()
+		if others := otherEngines(); len(others) > 0 {
+			// Another SeshSwap of this Windows account still runs (another data directory). Leave
+			// the router to it; its own watcher stops the router when it ends.
+			log.Printf("Session Router service left running: SeshSwap pid %v still running", others)
+			if w != nil {
+				_ = w.Kill()
+				_ = os.Remove(filepath.Join(dir, watchPidFile))
+			}
+			return
+		}
 		if err := withService(func(c svcCtl) error {
 			sctx, scancel := context.WithTimeout(context.Background(), lifeTimes.stop+5*time.Second)
 			defer scancel()
@@ -154,9 +168,18 @@ func routerWatchMain(args []string) int {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("router-watch: ")
-	if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)); err == nil {
-		_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
-		windows.CloseHandle(h)
+	waitParentEnd(pid, waitForProcess, processIsSeshSwap, 2*time.Second, func() {
+		log.Printf("can't tell yet whether SeshSwap (pid %d) has ended; checking again", pid)
+	})
+	if b, err := os.ReadFile(filepath.Join(dir, watchPidFile)); err == nil {
+		if w, e := strconv.Atoi(strings.TrimSpace(string(b))); e == nil && w != os.Getpid() && processIsSeshSwap(w) {
+			log.Printf("a newer watcher (pid %d) looks after the router; leaving it", w)
+			return 0
+		}
+	}
+	if others := otherEngines(); len(others) > 0 {
+		log.Printf("SeshSwap (pid %d) ended, but pid %v is still running; leaving Rusty's service", pid, others)
+		return 0
 	}
 	err = withService(func(c svcCtl) error {
 		ctx, cancel := context.WithTimeout(context.Background(), lifeTimes.stop+5*time.Second)

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -97,14 +98,9 @@ func runFront(dir string) (code int, ok bool) {
 
 // watchParent calls onExit when the process pid ends.
 func watchParent(pid int, onExit func()) {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		onExit() // already gone
-		return
-	}
 	go func() {
-		_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
-		windows.CloseHandle(h)
+		// A failed open is not proof that the window has ended (see parentwatch.go).
+		waitParentEnd(pid, waitForProcess, processIsSeshSwap, 2*time.Second, nil)
 		onExit()
 	}()
 }

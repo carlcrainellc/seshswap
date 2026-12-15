@@ -210,6 +210,20 @@ func run() int {
 			return code
 		}
 	}
+	if busy, err := lockEngine(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "seshswap: can't lock the data directory:", err)
+	} else if busy {
+		// Another SeshSwap already runs on this data directory: open that one and leave it alone.
+		pageURL := "http://" + defaultListen + "/"
+		if a, ok := ourListen(dir); ok {
+			pageURL = "http://" + a + "/"
+		}
+		fmt.Println("SeshSwap is already running at", pageURL)
+		if !*noBrowser {
+			openBrowser(withLaunchSecret(pageURL, dir))
+		}
+		return 0
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "seshswap:", err)
 		return 1
