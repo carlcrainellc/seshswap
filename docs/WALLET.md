@@ -286,7 +286,7 @@ What happens and how long it takes (the quote shows the numbers):
 
 1. The maker locks its ETH or USDC (about a minute).
 2. The wallet sends your XMR to the shared address at once. It must arrive
-   within the lock window (25 minutes by default) of the maker's lock, or the
+   within the lock window (45 minutes by default) of the maker's lock, or the
    maker cancels and refunds, and your XMR comes back.
 3. After at least 10 Monero confirmations (about 2 minutes each) the maker
    marks the swap ready and the wallet claims your ETH or USDC.

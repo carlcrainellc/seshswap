@@ -24,9 +24,13 @@ func (r *Record) Reverse() bool { return r.Direction == DirXmr2Eth }
 const (
 	// DefaultXmrLockWindow is how long after its ETH lock the maker waits for
 	// the taker's XMR to show up at the shared address (in the pool or mined)
-	// before it cancels. It can't be shorter than the contract's lock-in
-	// (eth.LockIn): the contract refuses a cancel intent before that.
-	DefaultXmrLockWindow = 25 * 60
+	// before it cancels. The taker only locks once the maker's ETH lock is
+	// final, which on Arbitrum is the safe head, 10 to 20 minutes behind. The
+	// default covers 20 minutes of that, the margin below, and a buffer to
+	// build and broadcast the Monero transaction. It can't be shorter than
+	// the contract's lock-in (eth.LockIn): the contract refuses a cancel
+	// intent before that.
+	DefaultXmrLockWindow = 45 * 60
 	// ReverseLockMargin: the taker locks XMR only if at least this much of the
 	// maker's XMR lock window is left, so its lock is seen before the cancel.
 	ReverseLockMargin = 5 * 60

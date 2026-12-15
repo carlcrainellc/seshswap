@@ -10,7 +10,7 @@
   direction=xmr2eth; the default direction is unchanged. Makers enable it with
   offer.reverse.
 - Reverse swaps protect the maker: it cancels if the XMR is not at the shared
-  address within 25 minutes of its lock, its gas is priced into the quote, and
+  address within 45 minutes of its lock, its gas is priced into the quote, and
   reverse swaps are capped per taker, in total, and by how many wait for XMR.
 - The wallet's Swap screen has a Buy XMR / Sell XMR toggle with time estimates
   and the XMR deadline. swapd take has -direction xmr2eth.

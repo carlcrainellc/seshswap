@@ -169,3 +169,14 @@ func TestDripRetriedAfterFailedBuild(t *testing.T) {
 		t.Fatalf("retry: sent=%v pending=%+v txs=%d", r.DripSent, r.Pending, f.sentCount())
 	}
 }
+
+// The default window must cover the Arbitrum safe-head lag (up to 20 minutes),
+// the taker's margin, and a buffer.
+func TestDefaultXmrLockWindowCoversSafeHeadLag(t *testing.T) {
+	if DefaultXmrLockWindow < 20*60+ReverseLockMargin+5*60 {
+		t.Fatalf("default lock window %d s is too short for a slow safe head", DefaultXmrLockWindow)
+	}
+	if DefaultXmrLockWindow < eth.LockIn+ReverseLockMargin {
+		t.Fatal("default lock window is below the contract's lock-in plus the margin")
+	}
+}
