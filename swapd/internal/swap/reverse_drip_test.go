@@ -227,3 +227,70 @@ func TestReverseClaimWaitsForGas(t *testing.T) {
 		t.Fatalf("funded claimer: pending=%+v waiting=%v", r.Pending, r.GasWaiting)
 	}
 }
+
+// While the XMR is confirmed, a known drip is not preempted just because the
+// cancel point is near; it gives way after the drip timeout, or when the XMR
+// falls below the agreed amount.
+func TestKnownDripStaysNearT1WhileXmrIsConfirmed(t *testing.T) {
+	f, e, r := dripSetup(t)
+	ctx := context.Background()
+	e.Policy.Margin = 5000 // now+2*margin is past t1
+	fundsAt(e, r.XMR)
+	if err := e.stepReverseOwner(ctx, r, pendingAfterLockIn(), dripNow); err != nil || r.Pending == nil {
+		t.Fatalf("want a pending drip: %v", err)
+	}
+	f.mu.Lock()
+	f.knownTx = true
+	f.mu.Unlock()
+	if dripNow+2*e.Policy.Margin < r.Swap.T1 {
+		t.Fatal("test setup: the cancel point must be within two margins")
+	}
+	sent := f.sentCount()
+	head := &eth.Head{Number: 1000, Timestamp: dripNow}
+	if done, err := e.settlePending(ctx, r, head); done || err != nil || r.Pending == nil || !r.DripSent || f.sentCount() != sent {
+		t.Fatalf("drip must stay: done=%v err=%v pending=%v sends=%d", done, err, r.Pending != nil, f.sentCount()-sent)
+	}
+	// the drip timeout is the bound when only setReady waits
+	r.Pending.SentAt -= dripTimeout + 1
+	if done, err := e.settlePending(ctx, r, head); !done || err != nil || r.Pending != nil || r.DripSent || f.sentCount() != sent+1 {
+		t.Fatalf("stale drip must be replaced: done=%v err=%v pending=%v", done, err, r.Pending != nil)
+	}
+	// a fresh drip is replaced at once when the XMR falls below the agreed amount
+	if err := e.stepReverseOwner(ctx, r, pendingAfterLockIn(), dripNow); err != nil || r.Pending == nil {
+		t.Fatalf("want a second drip: %v", err)
+	}
+	r.XmrSeenAmt = r.XMR - 1
+	if done, err := e.settlePending(ctx, r, head); !done || err != nil || r.Pending != nil {
+		t.Fatalf("drip must give way when the XMR is short: done=%v err=%v", done, err)
+	}
+}
+
+// If the replacement is refused and the original is still known, the drip
+// stays pending (and holds its nonce).
+func TestRefusedReplacementKeepsTheDrip(t *testing.T) {
+	f, e, r := dripSetup(t)
+	ctx := context.Background()
+	fundsAt(e, r.XMR)
+	if err := e.stepReverseOwner(ctx, r, pendingAfterLockIn(), dripNow); err != nil || r.Pending == nil {
+		t.Fatalf("want a pending drip: %v", err)
+	}
+	f.mu.Lock()
+	f.knownTx = true
+	f.failSend = true
+	f.mu.Unlock()
+	r.Pending.SentAt -= dripTimeout + 1
+	hash := r.Pending.Hash
+	if done, err := e.settlePending(ctx, r, &eth.Head{Number: 1000, Timestamp: dripNow}); done || err != nil {
+		t.Fatalf("done=%v err=%v", done, err)
+	}
+	if r.Pending == nil || r.Pending.Hash != hash || !r.DripSent {
+		t.Fatalf("the drip must stay pending: %+v", r.Pending)
+	}
+	// once the node takes the replacement, it is dropped
+	f.mu.Lock()
+	f.failSend = false
+	f.mu.Unlock()
+	if done, err := e.settlePending(ctx, r, &eth.Head{Number: 1001, Timestamp: dripNow}); !done || err != nil || r.Pending != nil || r.DripSent {
+		t.Fatalf("done=%v err=%v pending=%+v", done, err, r.Pending)
+	}
+}

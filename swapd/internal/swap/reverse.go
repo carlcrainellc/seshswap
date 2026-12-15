@@ -242,12 +242,20 @@ func (e *Engine) settleDrip(ctx context.Context, r *Record, p *PendingTx, now ui
 	if !e.dripDue(r, p, now) {
 		return false, nil
 	}
-	e.cancelSameNonce(ctx, r, p)
+	// Drop the drip only once its replacement is accepted. If the replacement
+	// is refused and the original is still known, leave it pending: the next
+	// transaction would otherwise be signed at the nonce the drip still holds.
+	if !e.cancelSameNonce(ctx, r, p) {
+		return false, nil
+	}
 	e.dropDrip(r, "it is still unmined and the swap can't wait for it", false)
 	return true, nil
 }
 
-// dripDue: an unmined gas drip must give way (cancel, refund or setReady due).
+// dripDue: an unmined gas drip must give way when a cancel or refund is
+// required: the XMR is not confirmed and the lock deadline or the cancel point
+// has come, the lock does not match, or t2 has arrived. While the XMR is
+// confirmed only the drip timeout applies, because only setReady is waiting.
 func (e *Engine) dripDue(r *Record, p *PendingTx, now uint64) bool {
 	s := r.Swap
 	if s == nil {
@@ -255,7 +263,8 @@ func (e *Engine) dripDue(r *Record, p *PendingTx, now uint64) bool {
 	}
 	late := now >= ReverseLockBy(r) && r.XmrSeenAmt < r.XMR
 	stale := p.SentAt != 0 && time.Now().Unix() >= p.SentAt+dripTimeout
-	return late || stale || r.LockMismatch != "" || now >= s.T2 || now+2*e.Policy.Margin >= s.T1
+	cancelDue := r.XmrSeenAmt < r.XMR && now+2*e.Policy.Margin >= s.T1
+	return late || stale || cancelDue || r.LockMismatch != "" || now >= s.T2
 }
 
 func (e *Engine) dropDrip(r *Record, why string, giveBackNonce bool) {

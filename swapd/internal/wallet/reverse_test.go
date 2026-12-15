@@ -31,6 +31,20 @@ func TestReverseViewHidesSecretsAndSaysWhatHappens(t *testing.T) {
 	if v := PublicView(r, time.Now()); !strings.Contains(v.Status, "gas") || !strings.Contains(v.RefundLine, ck.Address().Hex()) {
 		t.Fatalf("gas wait status %q / %q", v.Status, v.RefundLine)
 	}
+	// after the intent the same top-up text shows, with the deadline
+	r.Phase, r.IntentAt, r.Swap.Grace = swap.MIntent, 2_000_000_000, 7200
+	for _, ph := range []swap.Phase{swap.MIntent, swap.MClaiming} {
+		r.Phase = ph
+		v := PublicView(r, time.Now())
+		if !strings.Contains(v.Status, "gas payment") || !strings.Contains(v.RefundLine, ck.Address().Hex()) ||
+			!strings.Contains(v.RefundLine, formatCT(2_000_007_200)) {
+			t.Fatalf("%s: gas wait status %q / %q", ph, v.Status, v.RefundLine)
+		}
+	}
+	r.GasWaiting = false
+	if s, _, _, _ := plainStatus(r, time.Now()); !strings.HasPrefix(s, "Claiming") {
+		t.Fatalf("claiming status %q", s)
+	}
 	for _, ph := range []swap.Phase{swap.MNegotiated, swap.MEthLocked, swap.MXmrLocking, swap.MIntent, swap.MClaiming,
 		swap.MWaitRefund, swap.MClaimed, swap.PSweeping, swap.PDone, swap.MAborted, swap.PFailed} {
 		r.Phase = ph

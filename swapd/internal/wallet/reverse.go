@@ -145,8 +145,7 @@ func reverseStatus(r swap.Record, now time.Time) (status, refund string, refundA
 		return "Sending your XMR to the shared address.", backLine, 0, 0
 	case swap.MXmrLocked:
 		if r.GasWaiting {
-			return "Your XMR is locked. Waiting for the maker's gas payment to your claim address.",
-				"If it does not arrive, you can send a little ETH to " + r.Claimer.Hex() + " yourself. " + backLine, 0, 0
+			return gasWaitStatus(r, backLine, 0)
 		}
 		st := fmt.Sprintf("Your XMR is locked. Waiting for %d Monero confirmations, then the payment is claimed.", r.MinConfs)
 		if t1 != 0 {
@@ -154,6 +153,13 @@ func reverseStatus(r swap.Record, now time.Time) (status, refund string, refundA
 		}
 		return st, refund + backLine, int64(t1), 0
 	case swap.MIntent, swap.MClaiming:
+		if r.GasWaiting {
+			var by int64
+			if r.Swap != nil && r.IntentAt > 0 {
+				by = int64(r.IntentAt + r.Swap.Grace)
+			}
+			return gasWaitStatus(r, backLine, by)
+		}
 		return fmt.Sprintf("Claiming your %s.", a), "", 0, 0
 	case swap.MWaitRefund:
 		return "Waiting for the maker's refund. Your XMR then comes back to your wallet.", "", 0, 0
@@ -169,4 +175,15 @@ func reverseStatus(r swap.Record, now time.Time) (status, refund string, refundA
 		return "This swap needs attention. See the technical log.", "", 0, 0
 	}
 	return string(r.Phase), "", 0, 0
+}
+
+// gasWaitStatus is the status while the claimer address lacks the ETH to pay
+// for the claim. by, when set, is the time the claim must go out before the
+// maker can refund.
+func gasWaitStatus(r swap.Record, backLine string, by int64) (status, refund string, refundAt, backAt int64) {
+	refund = "If it does not arrive, you can send a little ETH to " + r.Claimer.Hex() + " yourself. "
+	if by != 0 {
+		refund += fmt.Sprintf("The claim has to go out by %s; after that the maker can refund. ", formatCT(by))
+	}
+	return "Your XMR is locked. Waiting for the maker's gas payment to your claim address.", refund + backLine, 0, 0
 }

@@ -747,11 +747,12 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 }
 
 // cancelSameNonce best-effort replaces a pending tx with a 0-value self-transfer at
-// the same nonce and at least double the fees.
-func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) {
+// the same nonce and at least double the fees. It reports whether the node
+// accepted the replacement.
+func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) bool {
 	key := e.txKey(r)
 	if key == nil {
-		return
+		return false
 	}
 	if key != e.EthKey {
 		defer key.Zero()
@@ -759,7 +760,7 @@ func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) {
 	tip, cap, err := e.K.C.Fees(ctx)
 	if err != nil {
 		e.logf(r, "cancel: %v", err)
-		return
+		return false
 	}
 	oldTip, _ := new(big.Int).SetString(p.TipCap, 10)
 	oldCap, _ := new(big.Int).SetString(p.FeeCap, 10)
@@ -777,9 +778,10 @@ func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) {
 	raw, h := tx.Sign(key)
 	if _, err := e.K.C.SendRaw(ctx, raw); err != nil {
 		e.logf(r, "cancel tx not accepted (the original may already be mined): %v", err)
-		return
+		return false
 	}
 	e.logf(r, "sent same-nonce cancel %s", h.Hex())
+	return true
 }
 
 // settlePending returns done=true once the pending tx is mined (ok or reverted),
