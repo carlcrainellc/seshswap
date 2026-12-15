@@ -77,6 +77,11 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 		if final, err := e.blockFinal(ctx, r, head, ev.Block); err != nil || !final {
 			return err
 		}
+		if err := e.validateLock(r, ev.Swap, ev.ID, now); err != nil {
+			e.logf(r, "rejecting lock %s: %v", ev.ID.Hex(), err)
+			r.Phase = MAborted
+			return nil
+		}
 		r.Swap, r.SwapID = ev.Swap, ev.ID
 		e.logf(r, "taker locked %s in swap %s (t1=%d t2=%d)", ev.Swap.Value, ev.ID.Hex(), ev.Swap.T1, ev.Swap.T2)
 		r.Phase = MEthLocked
@@ -263,18 +268,25 @@ func (e *Engine) hintedLocks(ctx context.Context, r *Record) ([]eth.Event, error
 	return out, nil
 }
 
-// pickLock returns the first Locked event for our claimer that matches the
-// agreed terms. Anyone can lock to our claimer address once it is public, so a
-// lock that does not match is skipped (and logged once), not taken as the
-// taker's answer.
+// pickLock returns the first Locked event for our claimer that the
+// counterparty made: the contract records msg.sender as the owner, so only it
+// can lock with its announced owner address. Anyone can lock to our claimer
+// address once it is public; such a lock is skipped (and logged once) rather
+// than taken as the counterparty's answer. The caller still checks the terms
+// of the lock it gets.
 func (e *Engine) pickLock(r *Record, evs []eth.Event, now uint64) *eth.Event {
 	for i := range evs {
 		ev := &evs[i]
 		if ev.Swap == nil || ev.Swap.Claimer != r.Claimer {
 			continue
 		}
-		err := e.validateLock(r, ev.Swap, ev.ID, now)
-		if err == nil {
+		var err error
+		switch {
+		case ev.Swap.ID() != ev.ID:
+			err = errors.New("swap id does not hash from the swap fields")
+		case r.Owner.IsZero() || ev.Swap.Owner != r.Owner:
+			err = fmt.Errorf("owner %s is not the counterparty", ev.Swap.Owner.Hex())
+		default:
 			return ev
 		}
 		if !slices.Contains(r.SkippedLocks, ev.ID) {

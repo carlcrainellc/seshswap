@@ -15,7 +15,7 @@
 - A gas payment the node refuses or does not mine never holds up a reverse
   swap: it is dropped (or replaced at its nonce when the cancel or refund is
   due) and setReady still goes out. Unsent gas payments count as held ETH.
-  A lock to the claimer address that does not match the terms is skipped
+  A lock to the claimer address from anyone but the counterparty is skipped
   instead of ending the swap.
 - The wallet's Swap screen has a Buy XMR / Sell XMR toggle with time estimates
   and the XMR deadline. swapd take has -direction xmr2eth.

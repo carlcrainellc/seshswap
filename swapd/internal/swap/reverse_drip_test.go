@@ -162,8 +162,9 @@ func TestTakerHeldCountsTheUnsentDrip(t *testing.T) {
 	}
 }
 
-// A lock to our claimer address that does not match the terms is skipped,
-// and the agreed lock behind it is still found.
+// A lock to our claimer address from someone else is skipped, and the
+// counterparty's lock behind it is still found. A lock from the counterparty
+// is returned even with bad terms (the caller rejects it).
 func TestPickLockSkipsForeignLocks(t *testing.T) {
 	_, c := newFakeRPC(t, 1000, dripNow)
 	e := &Engine{Role: Maker, Store: testStore(t), K: &eth.Contract{C: c, Addr: eth.Address{1}, ChainID: big.NewInt(421614)}, Policy: DefaultPolicy()}
@@ -190,6 +191,11 @@ func TestPickLockSkipsForeignLocks(t *testing.T) {
 	}
 	if e.pickLock(r, evs[:1], dripNow) != nil || len(r.SkippedLocks) != 1 {
 		t.Fatal("junk alone: want no lock, logged once")
+	}
+	under := *good
+	under.Value = big.NewInt(1)
+	if ev := e.pickLock(r, []eth.Event{{Kind: "Locked", ID: under.ID(), Swap: &under}}, dripNow); ev == nil || e.validateLock(r, ev.Swap, ev.ID, dripNow) == nil {
+		t.Fatal("the counterparty's underpaid lock must be returned and then fail the terms check")
 	}
 }
 
