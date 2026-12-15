@@ -154,10 +154,9 @@ func routerWatchMain(args []string) int {
 	}
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("router-watch: ")
-	if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)); err == nil {
-		_, _ = windows.WaitForSingleObject(h, windows.INFINITE)
-		windows.CloseHandle(h)
-	}
+	waitParentEnd(pid, waitForProcess, processIsSeshSwap, 2*time.Second, func() {
+		log.Printf("can't tell yet whether SeshSwap (pid %d) has ended; checking again", pid)
+	})
 	err = withService(func(c svcCtl) error {
 		ctx, cancel := context.WithTimeout(context.Background(), lifeTimes.stop+5*time.Second)
 		defer cancel()
