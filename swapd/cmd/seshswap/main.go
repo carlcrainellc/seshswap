@@ -211,7 +211,9 @@ func run() int {
 		}
 	}
 	if busy, err := lockEngine(dir); err != nil {
-		fmt.Fprintln(os.Stderr, "seshswap: can't lock the data directory:", err)
+		// Without the lock another engine could start on the same data directory.
+		fmt.Fprintln(os.Stderr, "seshswap: can't lock the data directory; not starting:", err)
+		return 1
 	} else if busy {
 		// Another SeshSwap already runs on this data directory: open that one and leave it alone.
 		pageURL := "http://" + defaultListen + "/"
