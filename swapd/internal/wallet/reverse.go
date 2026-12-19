@@ -182,7 +182,7 @@ func reverseStatus(r swap.Record, now time.Time) (status, refund string, refundA
 func gasWaitStatus(r swap.Record, backLine string, by int64) (status, refund string, refundAt, backAt int64) {
 	refund = "If it does not arrive, you can send a little ETH to " + r.Claimer.Hex() + " yourself. "
 	if by != 0 {
-		refund += fmt.Sprintf("The claim has to go out by %s; after that the maker can refund. ", formatCT(by))
+		refund += fmt.Sprintf("The claim will not be signed after %s. ", formatCT(by))
 	}
 	return "Your XMR is locked. Waiting for the maker's gas payment to your claim address.", refund + backLine, 0, 0
 }

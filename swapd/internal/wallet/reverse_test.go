@@ -38,13 +38,14 @@ func TestReverseViewHidesSecretsAndSaysWhatHappens(t *testing.T) {
 		r.Phase = ph
 		v := PublicView(r, time.Now())
 		if !strings.Contains(v.Status, "gas payment") || !strings.Contains(v.RefundLine, ck.Address().Hex()) ||
-			!strings.Contains(v.RefundLine, formatCT(2_000_003_600)) || strings.Contains(v.RefundLine, formatCT(2_000_007_200)) {
+			!strings.Contains(v.RefundLine, "The claim will not be signed after "+formatCT(2_000_003_600)) ||
+			strings.Contains(v.RefundLine, formatCT(2_000_007_200)) || strings.Contains(v.RefundLine, "maker can refund") {
 			t.Fatalf("%s: gas wait status %q / %q", ph, v.Status, v.RefundLine)
 		}
 	}
 	// before the intent deadline is known, no deadline is shown
 	r.ClaimSignBy = 0
-	if v := PublicView(r, time.Now()); strings.Contains(v.RefundLine, "has to go out by") || !strings.Contains(v.RefundLine, ck.Address().Hex()) {
+	if v := PublicView(r, time.Now()); strings.Contains(v.RefundLine, "will not be signed") || !strings.Contains(v.RefundLine, ck.Address().Hex()) {
 		t.Fatalf("unknown deadline: %q", v.RefundLine)
 	}
 	r.GasWaiting = false
