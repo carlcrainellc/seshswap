@@ -294,3 +294,25 @@ func TestRefusedReplacementKeepsTheDrip(t *testing.T) {
 		t.Fatalf("done=%v err=%v pending=%+v", done, err, r.Pending)
 	}
 }
+
+// A replacement the node already holds ("already known", for example after a
+// timeout on the first send) or whose nonce is already spent ("nonce too low",
+// the replacement was mined) counts as done, and the drip is dropped.
+func TestReplacementAlreadyKnownOrMinedDropsTheDrip(t *testing.T) {
+	for _, msg := range []string{"already known", "nonce too low"} {
+		f, e, r := dripSetup(t)
+		ctx := context.Background()
+		fundsAt(e, r.XMR)
+		if err := e.stepReverseOwner(ctx, r, pendingAfterLockIn(), dripNow); err != nil || r.Pending == nil {
+			t.Fatalf("%s: want a pending drip: %v", msg, err)
+		}
+		f.mu.Lock()
+		f.knownTx = true
+		f.sendErr = msg
+		f.mu.Unlock()
+		r.Pending.SentAt -= dripTimeout + 1
+		if done, err := e.settlePending(ctx, r, &eth.Head{Number: 1000, Timestamp: dripNow}); !done || err != nil || r.Pending != nil || r.DripSent {
+			t.Fatalf("%s: done=%v err=%v pending=%+v dripSent=%v", msg, done, err, r.Pending, r.DripSent)
+		}
+	}
+}

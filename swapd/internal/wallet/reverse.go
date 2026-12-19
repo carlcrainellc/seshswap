@@ -154,10 +154,9 @@ func reverseStatus(r swap.Record, now time.Time) (status, refund string, refundA
 		return st, refund + backLine, int64(t1), 0
 	case swap.MIntent, swap.MClaiming:
 		if r.GasWaiting {
-			var by int64
-			if r.Swap != nil && r.IntentAt > 0 {
-				by = int64(r.IntentAt + r.Swap.Grace)
-			}
+			// the last chain time the claim is still signed: the intent
+			// deadline less the safety margin, saved by the engine
+			by := int64(r.ClaimSignBy)
 			return gasWaitStatus(r, backLine, by)
 		}
 		return fmt.Sprintf("Claiming your %s.", a), "", 0, 0

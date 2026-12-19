@@ -748,7 +748,9 @@ func (e *Engine) sendReveal(ctx context.Context, r *Record, kind string, key *et
 
 // cancelSameNonce best-effort replaces a pending tx with a 0-value self-transfer at
 // the same nonce and at least double the fees. It reports whether the node
-// accepted the replacement.
+// accepted the replacement, or that it is already in the node or mined:
+// "already known" means an earlier copy of the same replacement reached the
+// node, and "nonce too low" means that nonce is already spent.
 func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) bool {
 	key := e.txKey(r)
 	if key == nil {
@@ -777,6 +779,10 @@ func (e *Engine) cancelSameNonce(ctx context.Context, r *Record, p *PendingTx) b
 	tx := &eth.Tx{ChainID: e.K.ChainID, Nonce: p.Nonce, TipCap: tip, FeeCap: cap, Gas: 21000, To: &self, Value: new(big.Int)}
 	raw, h := tx.Sign(key)
 	if _, err := e.K.C.SendRaw(ctx, raw); err != nil {
+		if alreadyKnown(err) || nonceTooLow(err) {
+			e.logf(r, "same-nonce cancel %s is already in the node or mined", h.Hex())
+			return true
+		}
 		e.logf(r, "cancel tx not accepted (the original may already be mined): %v", err)
 		return false
 	}
@@ -885,6 +891,10 @@ func (e *Engine) settlePending(ctx context.Context, r *Record, head *eth.Head) (
 }
 
 var errCrashed = errors.New("simulated crash after persisting intent")
+
+func nonceTooLow(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "nonce too low")
+}
 
 func alreadyKnown(err error) bool {
 	s := strings.ToLower(err.Error())

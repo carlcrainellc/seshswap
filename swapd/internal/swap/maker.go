@@ -194,6 +194,13 @@ func (e *Engine) stepMaker(ctx context.Context, r *Record, head *eth.Head) error
 			return e.claimIntent(ctx, r, now)
 		}
 		// CLAIMING: the taker cannot refund until state.Deadline.
+		if r.Reverse() {
+			// the claim is signed only while now + margin < deadline
+			r.ClaimSignBy = 0
+			if state.Deadline > e.Policy.Margin {
+				r.ClaimSignBy = state.Deadline - e.Policy.Margin
+			}
+		}
 		if r.Phase == MXmrLocked {
 			r.Phase = MIntent
 		}

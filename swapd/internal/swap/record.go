@@ -115,6 +115,7 @@ type Record struct {
 	DripSent     bool       `json:"dripSent,omitempty"`  // maker: gas drip sent (or not needed)
 	DripSends    int        `json:"dripSends,omitempty"`
 	SkippedLocks []eth.Hash `json:"skippedLocks,omitempty"` // maker: locks to our claimer that did not match the terms  // maker: gas drip transfers signed so far
+	ClaimSignBy  uint64     `json:"claimSignBy,omitempty"`  // xmr2eth claimer: last chain time the claim is still signed (intent deadline - margin)
 	DripAmt      *big.Int   `json:"dripAmt,omitempty"`      // maker: wei in the last gas drip signed
 	Client       string     `json:"client,omitempty"`       // maker: hashed transport address of the taker (per-taker caps)
 	GasWaiting   bool       `json:"gasWaiting,omitempty"`   // taker: claim waits for gas at the claimer address
