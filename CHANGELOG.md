@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.10 — 20 December 2026
 
 - Sell XMR (XMR to ETH or USDC). The maker locks first; the taker locks XMR
   and needs no ETH, because the maker sends a small gas payment to the
