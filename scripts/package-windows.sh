@@ -11,20 +11,19 @@
 # Usage:
 #   scripts/package-windows.sh [VERSION]
 #
-# Needs: go, curl, gpg, sha256sum, unzip, python3. Runs on Linux.
+# Needs: go, curl, sha256sum, unzip, python3. Runs on Linux.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$HERE"
 VER="${1:-${SESHSWAP_VERSION:-$(git describe --tags --always 2>/dev/null | sed 's/^v//')}}"
 VER="${VER:-0.0.0-dev}"
 MONERO_V=v0.18.5.4
-MONERO_FPR=81AC591FE9C4B65C5806AFC3F0AF4D462A0BDF92   # binaryFate's signing key
 NAME="seshswap-$VER-windows-x86_64"
 OUTDIR="${OUTDIR:-$HERE/dist/release}"
 CACHE="${SESHSWAP_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/seshswap-build}"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 
-for t in go curl gpg sha256sum unzip python3; do
+for t in go curl sha256sum unzip python3; do
   command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }
 done
 mkdir -p "$CACHE" "$OUTDIR"
@@ -54,20 +53,11 @@ trap 'rm -rf --one-file-system "$WORK"; rm -f "$SYSO"' EXIT
 rm -f "$SYSO"
 
 echo "== monero-wallet-rpc $MONERO_V"
-MC="$CACHE/monero-$MONERO_V"
-mkdir -p "$MC"
-curl -fsSL https://www.getmonero.org/downloads/hashes.txt -o "$MC/hashes.txt"
-curl -fsSL https://raw.githubusercontent.com/monero-project/monero/master/utils/gpg_keys/binaryfate.asc -o "$MC/binaryfate.asc"
-GNUPGHOME="$WORK/gnupg"; mkdir -m 700 "$GNUPGHOME"; export GNUPGHOME
-gpg -q --import "$MC/binaryfate.asc" 2>/dev/null
-status=$(gpg --status-fd 1 --verify "$MC/hashes.txt" 2>/dev/null || true)
-if ! printf '%s\n' "$status" | grep -Eq "^\[GNUPG:\] VALIDSIG $MONERO_FPR "; then
-  echo "hashes.txt is not validly signed by $MONERO_FPR" >&2; exit 1
-fi
-unset GNUPGHOME
+# SHA-256 of monero-win-x64-v0.18.5.4.zip from binaryFate's signed hashes.txt
+# for v0.18.5.4. Pinned here because getmonero.org/downloads/hashes.txt lists
+# only the current release, so a later Monero release would drop this entry.
 MZ="monero-win-x64-$MONERO_V.zip"
-want=$(awk -v f="$MZ" '$2 == f {print $1}' "$MC/hashes.txt")
-[[ -n "$want" ]] || { echo "no hash for $MZ" >&2; exit 1; }
+want=1ccac3b476ba75bf6dfdfa848f6520a79b64cdf3457a160eaa0dad82d5a2a042
 MF=$(fetch "$want" "https://downloads.getmonero.org/cli/$MZ")
 unzip -q "$MF" -d "$WORK/monero"
 MD="$WORK/monero/monero-x86_64-w64-mingw32-$MONERO_V"
